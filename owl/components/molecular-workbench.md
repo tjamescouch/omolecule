@@ -10,11 +10,11 @@ zero-backend browser instrument pairing an interactive 3d ball-and-stick / surfa
 
 ## capabilities
 
-- render crisp 3d ball-and-stick, licorice, van der waals sphere, pocket surface, force-vector arrows, and noncovalent contact dashes (hydrogen bonds, steric clashes, salt bridges) on a dark monochrome bench canvas [not-implemented: greenfield spec]
-- render a synchronized 2d skeletal chemical diagram where every atom (`[data-atom]`), bond (`[data-bond]`), ring (`[data-ring]`), and rotatable torsion (`[data-torsion]`) is a keyboard-focusable dom element with full aria roles, labels, and polite live status announcements [not-implemented: greenfield spec]
-- point-to-probe directly on either the 2d chemical diagram or 3d structure: hovering or tabbing over an atom, bond, or dihedral highlights both views simultaneously, opens a telemetry popover (`element`, `type`, `partial charge q`, `bond length A`, `dihedral deg`, `strain kcal/mol`, `||F||`), and isolates that coordinate's trace on the energy/torsion scope [not-implemented: greenfield spec]
-- drag an atom in 3d (interactive steered mechanics) or scrub a rotatable dihedral wheel while background workers relax the remaining coordinates in real time [not-implemented: greenfield spec]
-- plot calibrated convergence curves (`E` and `max ||F||` vs step), 1d/2d ramachandran-style torsion energy landscapes, and 4,096-conformer gpu boltzmann histograms [not-implemented: greenfield spec]
+- render crisp 3d ball-and-stick, licorice, van der waals sphere, pocket surface, force-vector arrows, and noncovalent contact dashes (hydrogen bonds, steric clashes, salt bridges) on a dark monochrome bench canvas
+- render a synchronized 2d skeletal chemical diagram where every atom (`[data-atom]`), bond (`[data-bond]`), ring (`[data-ring]`), and rotatable torsion (`[data-torsion]`) is a keyboard-focusable dom element with full aria roles, labels, and polite live status announcements
+- point-to-probe directly on either the 2d chemical diagram or 3d structure: hovering or tabbing over an atom, bond, or dihedral highlights both views simultaneously, opens a telemetry popover (`element`, `type`, `partial charge q`, `bond length A`, `dihedral deg`, `strain kcal/mol`, `||F||`), and isolates that coordinate's trace on the energy/torsion scope
+- drag an atom in 3d (interactive steered mechanics) or scrub a rotatable dihedral wheel while background workers relax the remaining coordinates in real time
+- plot calibrated convergence curves (`E` and `max ||F||` vs step), 1d/2d ramachandran-style torsion energy landscapes, and 4,096-conformer gpu boltzmann histograms [partial: convergence curves, 1d 0..360 deg torsion energy profiles, thermal dynamics traces, and 4,096-conformer boltzmann histograms implemented; 2d ramachandran contour heatmap deferred]
 
 ## interfaces
 

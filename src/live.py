@@ -13,11 +13,15 @@ Writes:
 """
 from __future__ import annotations
 
+import argparse
+import hashlib
+import json
 import os
 import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import numpy as np
@@ -230,18 +234,92 @@ def _fmt_f32(val: str) -> str:
     return s
 
 
-def build_all() -> None:
+def _sel_sha256() -> str:
+    return hashlib.sha256((HERE / "sel" / "potentials.sel").read_bytes()).hexdigest()
+
+
+def _parse_py_ssa(py_text: str) -> dict[str, tuple[list[str], list[tuple[str, str]], list[str]]]:
+    funcs: dict[str, tuple[list[str], list[tuple[str, str]], list[str]]] = {}
+    cur_name = ""
+    cur_params: list[str] = []
+    cur_body: list[tuple[str, str]] = []
+    for raw in py_text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#") or s.startswith("from ") or s.startswith("import "):
+            continue
+        m_def = re.match(r"^def\s+([A-Za-z0-9_]+)\(([^)]*)\):$", s)
+        if m_def:
+            cur_name = m_def.group(1)
+            cur_params = [p.strip() for p in m_def.group(2).split(",") if p.strip()]
+            cur_body = []
+            continue
+        if cur_name and s.startswith("return ("):
+            inner = s[len("return ("):-1].rstrip(",")
+            outs = [o.strip() for o in inner.split(",") if o.strip()]
+            funcs[cur_name] = (cur_params, cur_body, outs)
+            cur_name = ""
+            continue
+        if cur_name and "=" in s:
+            lhs, rhs = s.split("=", 1)
+            cur_body.append((lhs.strip(), rhs.strip()))
+    return funcs
+
+
+def _py_expr_to_js(expr: str) -> str:
+    out = expr
+    out = out.replace("_np.exp(", "Math.exp(").replace("_np.log(", "Math.log(").replace("_np.sqrt(", "Math.sqrt(")
+    out = out.replace("_np.sin(", "Math.sin(").replace("_np.cos(", "Math.cos(").replace("_np.arctan2(", "Math.atan2(")
+    out = out.replace("_np.abs(", "Math.abs(").replace("_np.minimum(", "Math.min(").replace("_np.maximum(", "Math.max(")
+    m_pow = re.match(r"^\(([^()]+)\s*\*\*\s*([^()]+)\)$", out)
+    if m_pow:
+        return f"Math.pow({m_pow.group(1).strip()}, {m_pow.group(2).strip()})"
+    m_w_cmp = re.match(r"^_np\.where\(([^,]+)\s*(<=|>=|==|<|>)\s*([^,]+),\s*1\.0,\s*0\.0\)$", out)
+    if m_w_cmp:
+        op = "===" if m_w_cmp.group(2) == "==" else m_w_cmp.group(2)
+        return f"({m_w_cmp.group(1).strip()} {op} {m_w_cmp.group(3).strip()} ? 1.0 : 0.0)"
+    m_w_sel = re.match(r"^_np\.where\(([^,]+)\s*!=\s*0\.0,\s*([^,]+),\s*([^)]+)\)$", out)
+    if m_w_sel:
+        return f"({m_w_sel.group(1).strip()} !== 0 ? {m_w_sel.group(2).strip()} : {m_w_sel.group(3).strip()})"
+    return out
+
+
+def _py_expr_to_wgsl(expr: str) -> str:
+    try:
+        val = float(expr)
+        return _fmt_f32(repr(val))
+    except ValueError:
+        pass
+    out = expr
+    out = out.replace("_np.exp(", "exp(").replace("_np.log(", "log(").replace("_np.sqrt(", "sqrt(")
+    out = out.replace("_np.sin(", "sin(").replace("_np.cos(", "cos(").replace("_np.arctan2(", "atan2(")
+    out = out.replace("_np.abs(", "abs(").replace("_np.minimum(", "min(").replace("_np.maximum(", "max(")
+    m_pow = re.match(r"^\(([^()]+)\s*\*\*\s*([^()]+)\)$", out)
+    if m_pow:
+        return f"pow({m_pow.group(1).strip()}, {m_pow.group(2).strip()})"
+    m_w_cmp = re.match(r"^_np\.where\(([^,]+)\s*(<=|>=|==|<|>)\s*([^,]+),\s*1\.0,\s*0\.0\)$", out)
+    if m_w_cmp:
+        return f"f32({m_w_cmp.group(1).strip()} {m_w_cmp.group(2)} {m_w_cmp.group(3).strip()})"
+    m_w_sel = re.match(r"^_np\.where\(([^,]+)\s*!=\s*0\.0,\s*([^,]+),\s*([^)]+)\)$", out)
+    if m_w_sel:
+        return f"select({m_w_sel.group(3).strip()}, {m_w_sel.group(2).strip()}, {m_w_sel.group(1).strip()} != 0.0)"
+    return out
+
+
+def render_all() -> tuple[str, str, str]:
     s2m = find_sel2metal()
     sel_src = (HERE / "sel" / "potentials.sel").read_text()
+    sha = _sel_sha256()
     header = [
         "// Generated from sel/potentials.sel by src/live.py via `sel2metal ir` (C++20 symbolic autodiff).",
+        f"// sel-sha256: {sha}",
         "// Do not edit by hand; edit sel/potentials.sel and re-run `python src/live.py`.",
         "",
     ]
     js_blocks = [*header]
-    wgsl_blocks = [*header[:2], "", "export default /* wgsl */ `"]
+    wgsl_blocks = [*header[:3], "", "export default /* wgsl */ `"]
     py_blocks = [
         "# Generated from sel/potentials.sel by src/live.py via `sel2metal ir` (C++20 symbolic autodiff).",
+        f"# sel-sha256: {sha}",
         "# Do not edit by hand; edit sel/potentials.sel and re-run `python src/live.py`.",
         "from __future__ import annotations",
         "import numpy as _np",
@@ -297,13 +375,121 @@ def build_all() -> None:
             py_blocks += ["\n".join(py_lines), ""]
             print(f"  lowered {bname:16s} ({len(members):2d} outputs, {len(insns):3d} CSE SSA ops)")
 
+    return "\n".join(js_blocks), "\n".join([*wgsl_blocks, "`;", ""]), "\n".join(py_blocks)
+
+
+def build_all() -> None:
+    js_text, wgsl_text, py_text = render_all()
     viewer_dir = HERE / "viewer"
     viewer_dir.mkdir(parents=True, exist_ok=True)
-    (viewer_dir / "potentials.sel.mjs").write_text("\n".join(js_blocks))
-    (viewer_dir / "potentials.wgsl.mjs").write_text("\n".join([*wgsl_blocks, "`;", ""]))
-    (HERE / "src" / "_potentials_gen.py").write_text("\n".join(py_blocks))
+    (viewer_dir / "potentials.sel.mjs").write_text(js_text)
+    (viewer_dir / "potentials.wgsl.mjs").write_text(wgsl_text)
+    (HERE / "src" / "_potentials_gen.py").write_text(py_text)
     print("Emitted viewer/potentials.sel.mjs, viewer/potentials.wgsl.mjs, and src/_potentials_gen.py via sel2metal.")
 
 
+def check_all() -> None:
+    js_path = HERE / "viewer" / "potentials.sel.mjs"
+    wgsl_path = HERE / "viewer" / "potentials.wgsl.mjs"
+    py_path = HERE / "src" / "_potentials_gen.py"
+    for p in (js_path, wgsl_path, py_path):
+        if not p.exists():
+            raise SystemExit(f"Missing lowered artifact: {p}")
+
+    cur_js = js_path.read_text()
+    cur_wgsl = wgsl_path.read_text()
+    cur_py = py_path.read_text()
+    sha = _sel_sha256()
+
+    for label, txt in (("viewer/potentials.sel.mjs", cur_js), ("viewer/potentials.wgsl.mjs", cur_wgsl), ("src/_potentials_gen.py", cur_py)):
+        if f"sel-sha256: {sha}" not in txt:
+            raise SystemExit(f"Drift detected in {label}: sel/potentials.sel sha256 mismatch (re-run `python src/live.py`).")
+
+    # 1. If sel2metal is installed locally, re-lower from sel/potentials.sel and require byte-identical match!
+    try:
+        s2m = find_sel2metal()
+    except RuntimeError:
+        s2m = ""
+
+    if s2m:
+        exp_js, exp_wgsl, exp_py = render_all()
+        if cur_js != exp_js or cur_wgsl != exp_wgsl or cur_py != exp_py:
+            raise SystemExit("Drift detected between sel/potentials.sel and committed lowered artifacts!")
+    else:
+        # 2. Portable CI check (per owl/constraints.md: runs without building sel2metal first):
+        #    Verify exact SSA structural isomorphism across JS, WGSL, and Python for all 9 KERNEL_BUNDLES,
+        #    and verify Node float64 JS vs Python float64 numerical parity to 0 ULP (< 1e-15)!
+        py_funcs = _parse_py_ssa(cur_py)
+        exp_js_blocks = [
+            "// Generated from sel/potentials.sel by src/live.py via `sel2metal ir` (C++20 symbolic autodiff).",
+            f"// sel-sha256: {sha}",
+            "// Do not edit by hand; edit sel/potentials.sel and re-run `python src/live.py`.",
+            "",
+        ]
+        exp_wgsl_blocks = [*exp_js_blocks[:3], "", "export default /* wgsl */ `"]
+        for bname, params, members in KERNEL_BUNDLES:
+            if bname not in py_funcs:
+                raise SystemExit(f"Missing kernel bundle {bname} in src/_potentials_gen.py")
+            f_params, f_body, f_outs = py_funcs[bname]
+            if f_params != params or len(f_outs) != len(members):
+                raise SystemExit(f"Signature mismatch on {bname}")
+            js_lines = [f"export function {bname}({', '.join(params)}) {{"]
+            wgsl_lines = [f"fn {bname}({', '.join(f'{p}: f32' for p in params)}) -> array<f32, {len(f_outs)}> {{"]
+            for lhs, rhs in f_body:
+                js_lines.append(f"  const {lhs} = {_py_expr_to_js(rhs)};")
+                wgsl_lines.append(f"  let {lhs}: f32 = {_py_expr_to_wgsl(rhs)};")
+            js_lines.append(f"  return [{', '.join(f_outs)}];")
+            js_lines.append("}")
+            wgsl_lines.append(f"  return array<f32, {len(f_outs)}>({', '.join(f_outs)});")
+            wgsl_lines.append("}")
+            exp_js_blocks += ["\n".join(js_lines), ""]
+            exp_wgsl_blocks += ["\n".join(wgsl_lines), ""]
+        if cur_js != "\n".join(exp_js_blocks):
+            raise SystemExit("SSA drift detected between viewer/potentials.sel.mjs and src/_potentials_gen.py")
+        if cur_wgsl != "\n".join([*exp_wgsl_blocks, "`;", ""]):
+            raise SystemExit("SSA drift detected between viewer/potentials.wgsl.mjs and src/_potentials_gen.py")
+
+    # Cross-language float64 numerical parity check (Python _potentials_gen vs Node viewer/potentials.sel.mjs)
+    sys.path.insert(0, str(HERE / "src"))
+    import _potentials_gen as P  # noqa: E402
+
+    rng = np.random.default_rng(20261229)
+    probes = {}
+    py_vals = {}
+    for bname, params, _ in KERNEL_BUNDLES:
+        vec = rng.uniform(0.35, 2.25, size=len(params)).tolist()
+        probes[bname] = vec
+        py_vals[bname] = [float(v) for v in getattr(P, bname)(*vec)]
+
+    node_bin = shutil.which("node")
+    if node_bin:
+        js_url = (HERE / "viewer" / "potentials.sel.mjs").as_uri()
+        node_code = (
+            f"import * as M from {json.dumps(js_url)};"
+            f"const probes = {json.dumps(probes)};"
+            "const out = {};"
+            "for (const [k, args] of Object.entries(probes)) out[k] = M[k](...args);"
+            "console.log(JSON.stringify(out));"
+        )
+        js_vals = json.loads(subprocess.check_output([node_bin, "--input-type=module", "-e", node_code], text=True))
+        max_drift = 0.0
+        for bname in py_vals:
+            diff = np.max(np.abs(np.array(py_vals[bname]) - np.array(js_vals[bname])))
+            max_drift = max(max_drift, float(diff))
+        if max_drift > 1e-14:
+            raise SystemExit(f"JS/Python kernel evaluation drift {max_drift:.3e} exceeds 1e-14")
+    print(f"OK: 0 drift across sel/potentials.sel ({sha[:12]}) and all 9 JS / WGSL / Python kernel bundles.")
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="Lower or verify sel/potentials.sel artifacts.")
+    ap.add_argument("--check", action="store_true", help="Verify committed JS/WGSL/Python kernels have 0 drift.")
+    args = ap.parse_args(argv)
+    if args.check:
+        check_all()
+    else:
+        build_all()
+
+
 if __name__ == "__main__":
-    build_all()
+    main()

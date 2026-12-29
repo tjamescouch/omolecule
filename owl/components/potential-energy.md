@@ -9,10 +9,10 @@ scalar molecular potential energy functional written once so every cartesian ato
 
 ## capabilities
 
-- evaluate harmonic bond-stretch, harmonic or cosine angle-bend, multi-term periodic proper torsion, and out-of-plane improper inversion energies from 3d cartesian coordinates `X: [N, 3]` [not-implemented: greenfield spec]
-- evaluate pairwise `1-4` scaled and nonbonded lennard-jones 12-6 dispersion-repulsion and damped coulomb electrostatic energies [not-implemented: greenfield spec]
-- evaluate implicit continuum solvation energy for aqueous vs vacuum conformer ranking [not-implemented: greenfield spec]
-- derive exact 3d cartesian forces `F = -grad_X E(X)` and stress/virial sensitivities symbolically without hand-authored derivative code [not-implemented: greenfield spec]
+- evaluate harmonic bond-stretch, harmonic or cosine angle-bend, multi-term periodic proper torsion, and out-of-plane improper inversion energies from 3d cartesian coordinates `X: [N, 3]`
+- evaluate pairwise `1-4` scaled and nonbonded lennard-jones 12-6 dispersion-repulsion and damped coulomb electrostatic energies
+- evaluate implicit continuum solvation energy for aqueous vs vacuum conformer ranking
+- derive exact 3d cartesian forces `F = -grad_X E(X)` and stress/virial sensitivities symbolically without hand-authored derivative code [partial: exact 3d cartesian forces derived symbolically via sel2metal; periodic cell stress/virial tensor deferred]
 
 ## interfaces
 

@@ -10,11 +10,11 @@ local geometry optimizer, parallel multi-conformer torsional explorer, and const
 
 ## capabilities
 
-- relax 3d molecular geometries to local energy minima (`max_i ||F_i||_2 < 1e-3 kcal/(mol*A)`) via bounded quasi-newton l-bfgs with initial step capping for steric clashes [not-implemented: greenfield spec]
-- sample rotatable-bond torsion seeds across `M` parallel trials on gpu, relax all `M` conformers simultaneously, deduplicate symmetry-aware heavy-atom `RMSD < 0.25 A` duplicates, and rank the boltzmann ensemble (`exp(-dE / k_B T)`) [not-implemented: greenfield spec]
+- relax 3d molecular geometries to local energy minima (`max_i ||F_i||_2 < 1e-3 kcal/(mol*A)`) via bounded quasi-newton l-bfgs with initial step capping for steric clashes
+- sample rotatable-bond torsion seeds across `M` parallel trials on gpu, relax all `M` conformers simultaneously, deduplicate symmetry-aware heavy-atom `RMSD < 0.25 A` duplicates, and rank the boltzmann ensemble (`exp(-dE / k_B T)`)
 - integrate velocity-verlet dynamics (microcanonical `NVE`) and BAOAB langevin dynamics (canonical `NVT`, `dX = V dt`, `dV = -M^-1 grad E(X) dt - gamma V dt + sqrt(2 * gamma * k_B * T * M^-1) dW_t`) at configurable femtosecond timesteps to watch real-time thermal conformational fluctuations
 - estimate kramers rare-event barrier-crossing rates and non-equilibrium jarzynski free-energy profiles (`dF = -k_B * T * ln <exp(-W / (k_B * T))>`) across steered langevin conformer or unbinding pulls, paired with 1d Smoluchowski / Fokker-Planck torsional probability density evolution `p(tau, t)` [not-implemented: stochastic free-energy extension]
-- scan 1d or 2d relaxed dihedral torsion profiles (`0..360 deg`) via constrained coordinate minimization
+- scan 1d or 2d relaxed dihedral torsion profiles (`0..360 deg`) via constrained coordinate minimization [partial: 1d relaxed 0..360 deg dihedral torsion scan implemented; 2d ramachandran grid scan deferred]
 
 ## interfaces
 

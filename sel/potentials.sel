@@ -3,8 +3,9 @@
 -- Cartesian atomic force (-dE/dx, -dE/dy, -dE/dz) is differentiated symbolically
 -- here via '[...] and lowered through sel2metal; no force derivative is written by hand.
 
--- Exact constants; divisions use exact integer/short-decimal ratios (3320716.0 / 10000.0, 180.0 / pi_exact)
-coulomb_kcal = 3320716.0 / 10000.0
+-- Exact constants expressed without >6-digit float literal truncation in sel2metal IR:
+--   830179 / 2500 = 332.07160000000000 kcal*A/(mol*e^2) (exact IEEE-754 float64)
+--   833719 / 265381 = 3.141592653581078 (pi convergent accurate to 8.7e-12)
 dist3(dx, dy, dz) = sqrt(dx * dx + dy * dy + dz * dz + 1e-24)
 
 clamp_unit(u) = max(0.0 - (1.0 - 1e-12), min(1.0 - 1e-12, u))
@@ -42,7 +43,7 @@ angle_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba
   where rij = dist3(ix - jx, iy - jy, iz - jz)
         rkj = dist3(kx - jx, ky - jy, kz - jz)
         ct = ((ix - jx) * (kx - jx) + (iy - jy) * (ky - jy) + (iz - jz) * (kz - jz)) / (rij * rkj)
-        th_deg = 180.0 * acos_safe(ct) / (2.0 * atan2(1.0, 0.0))
+        th_deg = ((acos_safe(ct) * 180.0) * 265381.0) / 833719.0
         dt = th_deg - th0_deg
 
 angle_gix(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale) = '[ix] angle_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
@@ -132,7 +133,7 @@ oop_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled) =
         ny = az * bx - ax * bz
         nz = ax * by - ay * bx
         sin_chi = (nx * cx + ny * cy + nz * cz) / (dist3(nx, ny, nz) * dist3(cx, cy, cz))
-        chi_deg = 180.0 * asin_safe(sin_chi) / (2.0 * atan2(1.0, 0.0))
+        chi_deg = ((asin_safe(sin_chi) * 180.0) * 265381.0) / 833719.0
 
 oop_gix(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled) = '[ix] oop_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled)
 oop_giy(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled) = '[iy] oop_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled)
@@ -176,7 +177,7 @@ vdw_giz(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r) = '[iz] vdw_e(ix, iy,
 --    Generalized-Born aqueous solvation pair kernel (Still 1990):
 --      -0.5 * (1/eps_in - 1/eps_solv) * 332.0716 * qi * qk / sqrt(r^2 + Ri * Rk * exp(-r^2 / (4 * Ri * Rk)))
 ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r) =
-  scale_14 * coulomb_kcal * q_prod / (diel * (r + delta))
+  ((scale_14 * q_prod) * 830179.0) / (2500.0 * diel * (r + delta))
   where dx = ix - kx
         dy = iy - ky
         dz = iz - kz
@@ -187,7 +188,7 @@ ele_giy(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r) = '[iy] e
 ele_giz(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r) = '[iz] ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r)
 
 gb_pair_e(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac) =
-  gb_prefac * coulomb_kcal * q_prod / f_gb
+  ((gb_prefac * q_prod) * 830179.0) / (2500.0 * f_gb)
   where dx = ix - kx
         dy = iy - ky
         dz = iz - kz

@@ -2127,10 +2127,11 @@ function embed3DDistanceGeometry({n, atoms, bondParams, angleParams, improperPar
       addSignedVolumePenaltyGrad(X, grad, c, a, b, d, 0.0, 3.0);
     }
 
-    // 3. Tetrahedral chiral volume constraint: V = (n1 - n0) . ((n2 - n0) x (n3 - n0)) -> targetSign * 2.2 A^3
+    // 3. Tetrahedral chiral volume constraint: V = (n1 - n0) . ((n2 - n0) x (n3 - n0)) -> targetSign * 8.3 A^3
+    //    (For tetrahedral C-C/C-H bonds of 1.52/1.09 A, ideal det(n1-n0, n2-n0, n3-n0) = 4 * V_center ≈ ±8.3 A^3!)
     for (const ch of chiralCenters) {
       const [n0, n1, n2, n3] = ch.neighbors;
-      addSignedVolumePenaltyGrad(X, grad, n0, n1, n2, n3, ch.targetSign * 2.15, 6.0);
+      addSignedVolumePenaltyGrad(X, grad, n0, n1, n2, n3, ch.targetSign * 8.3, 4.0);
     }
 
     // Clamped gradient descent update

@@ -10,10 +10,10 @@ differentiable ligand-in-pocket pose relaxation and interaction-energy decomposi
 
 ## capabilities
 
-- precompute 3d trilinear receptor interaction grids (`0.25 A` spacing) and differentiate trilinear interpolation symbolically so ligand atoms feel exact continuous pocket forces alongside intramolecular strain [not-implemented: greenfield spec]
-- relax hundreds of randomized initial ligand poses in parallel on gpu inside the binding pocket, scoring combined intermolecular interaction plus internal ligand strain energy (`dE_strain`) [not-implemented: greenfield spec]
-- decompose converged pose scores per ligand atom and per receptor residue into steric, electrostatic, hydrogen-bond, hydrophobic burial, and internal torsional strain contributions [not-implemented: greenfield spec]
-- allow selected pocket sidechain chi torsions to co-relax jointly with the ligand coordinates [not-implemented: greenfield spec]
+- precompute 3d trilinear receptor interaction grids (`0.25 A` spacing) and differentiate trilinear interpolation symbolically so ligand atoms feel exact continuous pocket forces alongside intramolecular strain
+- relax hundreds of randomized initial ligand poses in parallel on gpu inside the binding pocket, scoring combined intermolecular interaction plus internal ligand strain energy (`dE_strain`)
+- decompose converged pose scores per ligand atom and per receptor residue into steric, electrostatic, hydrogen-bond, hydrophobic burial, and internal torsional strain contributions
+- allow selected pocket sidechain chi torsions to co-relax jointly with the ligand coordinates [partial: joint cartesian sidechain co-relaxation with covalent and rotamer tethers implemented; internal chi-angle parameterization deferred]
 
 ## interfaces
 

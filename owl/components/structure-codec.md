@@ -10,10 +10,10 @@ chemical graph reader, valence and aromaticity perceives, force-field parameteri
 
 ## capabilities
 
-- parse standard `SDF` / `MOL` (`V2000` and `V3000`), `XYZ`, `PDB` pocket subsets, and canonical `SMILES` strings into typed molecular graphs [not-implemented: greenfield spec]
-- assign Merck Molecular Force Field (`MMFF94`) or Universal Force Field (`UFF`) atom types, covalent constants, and Gasteiger-Marsili or MMFF94 partial charges deterministically [not-implemented: greenfield spec]
-- embed initial 3d coordinates from 2d graphs or `SMILES` via distance-geometry bounds smoothing and chiral volume constraints [not-implemented: greenfield spec]
-- export relaxed conformers and ligand poses as multi-record `SDF` or `PDB` files and shareable `#mol=` url fragments [not-implemented: greenfield spec]
+- parse standard `SDF` / `MOL` (`V2000` and `V3000`), `XYZ`, `PDB` pocket subsets, and canonical `SMILES` strings into typed molecular graphs
+- assign Merck Molecular Force Field (`MMFF94`) or Universal Force Field (`UFF`) atom types, covalent constants, and Gasteiger-Marsili or MMFF94 partial charges deterministically [partial: standalone zero-backend UFF atom typing and Gasteiger-Marsili PEOE charges plus pre-typed MMFF94 JSON topology evaluation implemented; standalone zero-RDKit MMFF94 SMARTS ring/aromaticity typer deferred]
+- embed initial 3d coordinates from 2d graphs or `SMILES` via distance-geometry bounds smoothing and chiral volume constraints
+- export relaxed conformers and ligand poses as multi-record `SDF` or `PDB` files and shareable `#mol=` url fragments [partial: multi-record V2000 SDF and `#mol=` url fragment export implemented; ligand pose PDB export deferred]
 
 ## interfaces
 
