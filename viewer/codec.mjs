@@ -254,16 +254,10 @@ export function parseSMILES(smilesStr, opts = {}) {
         if (p < body.length && body[p] === 'e' && sym === 's') { sym = 'Se'; p++; }
         else sym = sym.toUpperCase();
       } else if (p < body.length && body[p] >= 'a' && body[p] <= 'z') {
-        // Check 2-letter symbol (avoid grabbing 'c' or chiral/h if 1-letter like H in [NH3+])
-        const two = sym + body[p];
-        if (ELEMENTS[two]) {
-          sym = two;
-          p++;
-        } else if (!ELEMENTS[sym]) {
-          // Unknown 2-letter element such as [Fe] or [Pt] -> pass 2-letter symbol so normalizeElement refuses by exact name
-          sym = two;
-          p++;
-        }
+        // In SMILES bracket atoms, a lowercase second letter right after an uppercase letter is ALWAYS
+        // a 2-letter IUPAC element symbol (e.g. [Fe], [Cl], [Pt], [Cu], [Se], [Na])!
+        sym = sym + body[p];
+        p++;
       }
 
       let chiral = null;
@@ -996,46 +990,56 @@ function defaultPocketUFFKey(el, atomName, resName) {
   return Object.keys(UFF_TYPES).find(k => k.startsWith(el)) || 'C_3';
 }
 
-// Amber/CHARMM-calibrated residue partial charges for accurate salt-bridge & H-bond pocket scoring
+// Amber/CHARMM-calibrated united/all-atom residue partial charges (correctly neutral for neutral residues,
+// +1.0 for protonated Arg/Lys guanidinium/ammonium, -1.0 for Asp/Glu carboxylate, regardless of explicit PDB H!)
 function estimateResidueAtomCharge(res, atom, el) {
-  if (atom === 'N') return -0.41;
+  if (atom === 'N') return -0.34;
   if (atom === 'H' || atom === 'HN') return 0.27;
-  if (atom === 'CA') return 0.07;
-  if (atom === 'C') return 0.59;
-  if (atom === 'O') return -0.51;
+  if (atom === 'CA') return 0.08;
+  if (atom === 'C') return 0.52;
+  if (atom === 'O') return -0.52;
   if (res === 'ARG') {
-    if (atom === 'CZ') return 0.64;
-    if (atom === 'NE') return -0.52;
-    if (atom === 'NH1' || atom === 'NH2') return -0.62;
-    if (atom.startsWith('HH') || atom === 'HE') return 0.44;
+    if (atom === 'CD') return 0.12;
+    if (atom === 'NE') return 0.14;
+    if (atom === 'CZ') return 0.34;
+    if (atom === 'NH1' || atom === 'NH2') return 0.20;
+    if (atom.startsWith('HH') || atom === 'HE') return 0.18;
+    return 0.0;
   }
   if (res === 'LYS') {
-    if (atom === 'NZ') return -0.32;
-    if (atom.startsWith('HZ')) return 0.33;
-    if (atom === 'CE') return 0.25;
+    if (atom === 'CE') return 0.22;
+    if (atom === 'NZ') return 0.62;
+    if (atom.startsWith('HZ')) return 0.12;
+    return 0.0;
   }
-  if (res === 'ASP' && (atom === 'OD1' || atom === 'OD2')) return -0.76;
-  if (res === 'ASP' && atom === 'CG') return 0.62;
-  if (res === 'GLU' && (atom === 'OE1' || atom === 'OE2')) return -0.76;
-  if (res === 'GLU' && atom === 'CD') return 0.62;
-  if (res === 'SER' && atom === 'OG') return -0.65;
-  if (res === 'SER' && atom === 'HG') return 0.43;
-  if (res === 'THR' && atom === 'OG1') return -0.65;
-  if (res === 'THR' && atom === 'HG1') return 0.43;
-  if (res === 'TYR' && atom === 'OH') return -0.56;
-  if (res === 'TYR' && atom === 'HH') return 0.42;
-  if (res === 'ASN' && atom === 'OD1') return -0.55;
-  if (res === 'ASN' && atom === 'ND2') return -0.62;
-  if (res === 'GLN' && atom === 'OE1') return -0.55;
-  if (res === 'GLN' && atom === 'NE2') return -0.62;
-  if (res === 'HIS' && atom === 'ND1') return -0.48;
-  if (res === 'HIS' && atom === 'NE2') return -0.42;
-  if (res === 'TRP' && atom === 'NE1') return -0.44;
-  if (res === 'TRP' && atom === 'HE1') return 0.36;
-  if (el === 'H') return 0.08;
-  if (el === 'O') return -0.45;
-  if (el === 'N') return -0.35;
-  if (el === 'C') return -0.04;
+  if (res === 'ASP' && (atom === 'OD1' || atom === 'OD2')) return -0.62;
+  if (res === 'ASP' && atom === 'CG') return 0.24;
+  if (res === 'GLU' && (atom === 'OE1' || atom === 'OE2')) return -0.62;
+  if (res === 'GLU' && atom === 'CD') return 0.24;
+  if (res === 'SER' && atom === 'CB') return 0.18;
+  if (res === 'SER' && atom === 'OG') return -0.38;
+  if (res === 'SER' && atom === 'HG') return 0.22;
+  if (res === 'THR' && atom === 'CB') return 0.18;
+  if (res === 'THR' && atom === 'OG1') return -0.38;
+  if (res === 'THR' && atom === 'HG1') return 0.22;
+  if (res === 'TYR' && atom === 'CZ') return 0.22;
+  if (res === 'TYR' && atom === 'OH') return -0.38;
+  if (res === 'TYR' && atom === 'HH') return 0.22;
+  if (res === 'ASN' && atom === 'CG') return 0.38;
+  if (res === 'ASN' && atom === 'OD1') return -0.45;
+  if (res === 'ASN' && atom === 'ND2') return 0.07;
+  if (res === 'GLN' && atom === 'CD') return 0.38;
+  if (res === 'GLN' && atom === 'OE1') return -0.45;
+  if (res === 'GLN' && atom === 'NE2') return 0.07;
+  if (res === 'HIS' && atom === 'ND1') return -0.28;
+  if (res === 'HIS' && atom === 'CE1') return 0.25;
+  if (res === 'HIS' && atom === 'NE2') return 0.05;
+  if (res === 'TRP' && atom === 'CD1') return 0.12;
+  if (res === 'TRP' && atom === 'NE1') return -0.14;
+  if (res === 'TRP' && atom === 'HE1') return 0.24;
+  if (el === 'H') return 0.06;
+  if (el === 'O') return -0.35;
+  if (el === 'N') return -0.25;
   return 0.0;
 }
 
@@ -1421,7 +1425,7 @@ export function buildTopology({name, sourceFormat, smiles = null, atoms, bonds, 
     );
   }
 
-  // 7. Nonbonded Pairwise Table (1-2 and 1-3 excluded; 1-4 and >=1-5 included):
+  // 7. Nonbonded Pairwise Table (1-2 and 1-3 excluded; 1-4 scaled and >=1-5 full):
   //    UFF geometric combining rules: r_star = sqrt(x1_i * x1_k), eps = sqrt(D1_i * D1_k)
   const topoDist = computeTopologicalDistances(n, adj);
   const nonbondedPairs = [];

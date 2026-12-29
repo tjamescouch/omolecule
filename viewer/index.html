@@ -1,0 +1,1191 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>omolecule — Open Molecular Mechanics &amp; Conformer Workbench</title>
+<meta name="description" content="Browser-native differentiable molecular mechanics simulator, 4,096-trial WebGPU conformer ensemble solver, and ligand-pocket relaxation workbench powered by Selection Calculus (.sel).">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:#e5e5e5;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;overflow:hidden}
+#app{display:grid;grid-template-rows:40px 1fr 24px;height:100vh}
+header{display:flex;align-items:center;gap:7px;padding:0 12px;border-bottom:1px solid #1c1c1c;background:#000;overflow-x:auto}
+.brand{font-weight:700;letter-spacing:1.8px;color:#fff;font-size:12.5px;white-space:nowrap}
+.brand span{color:#555;font-weight:400}
+.sep{width:1px;height:16px;background:#222;flex:none}
+select,button{background:#070707;color:#d4d4d8;border:1px solid #262626;padding:3px 9px;font:inherit;cursor:pointer;border-radius:2px;white-space:nowrap}
+select:hover,button:hover{border-color:#777;color:#fff}
+button.primary{background:#fff;color:#000;border-color:#fff;font-weight:700}
+button.primary:hover{background:#d4d4d8;border-color:#d4d4d8}
+button.active{border-color:#fff;color:#fff;background:#171717}
+.ledger{margin-left:auto;color:#888;font-size:11px;white-space:nowrap}
+.ledger b{color:#fff;font-weight:600}
+main{display:grid;grid-template-columns:445px 1fr;min-height:0}
+main.wide-left{grid-template-columns:560px 1fr}
+#left{display:grid;grid-template-rows:0.92fr 1.25fr;border-right:1px solid #1c1c1c;min-height:0;background:#020202}
+#editor-wrap{display:grid;grid-template-rows:26px 1fr auto;min-height:0}
+.pane-bar{display:flex;align-items:center;justify-content:space-between;padding:0 10px;border-bottom:1px solid #161616;background:#050505;color:#777;font-size:10.5px;letter-spacing:.7px;gap:6px}
+.pane-bar button,.pane-bar select{padding:1px 6px;font-size:10px;border-color:#222}
+#deck,#pocketEditor{width:100%;height:100%;background:#020202;color:#e5e5e5;border:0;outline:0;resize:none;padding:10px 12px;font:11.5px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;tab-size:2}
+#pocketEditor{display:none;color:#d4d4d8}
+#refusalBanner{display:none;padding:6px 11px;background:#1c090a;border-top:1px solid #7f1d1d;color:#fecaca;font-size:10.8px;line-height:1.4}
+#bottom-left{display:grid;grid-template-rows:26px 1fr;border-top:1px solid #1c1c1c;min-height:0;background:#000}
+#chem2d-pane{min-height:0;height:100%;position:relative}
+#chem2d-box{width:100%;height:100%;min-height:0;overflow:hidden;position:relative}
+#energy-box,#pocket-box{width:100%;height:100%;overflow:auto;padding:8px 12px;font-size:11px;color:#999;display:none}
+.data-table{width:100%;border-collapse:collapse;margin-bottom:10px}
+.data-table th{text-align:left;color:#666;font-weight:500;padding:2px 4px 2px 0;border-bottom:1px solid #222;font-size:10px;letter-spacing:.5px}
+.data-table td{padding:2.5px 4px 2.5px 0;border-bottom:1px solid #111}
+.data-table td.r,.data-table th.r{text-align:right;color:#e5e5e5}
+.honesty-note{padding:6px 8px;border:1px solid #222;background:#060607;color:#888;font-size:10px;line-height:1.42;border-radius:2px;margin-top:6px}
+#right{display:grid;grid-template-rows:30px 1.25fr 28px 0.95fr;background:#000;min-height:0}
+.bar-strip{display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid #161616;background:#030303;overflow-x:auto;font-size:11px;color:#888}
+.vtab{background:transparent;border:1px solid transparent;color:#888;padding:2px 8px;font-size:10.5px;letter-spacing:.5px}
+.vtab:hover{color:#ddd;border-color:#262626}
+.vtab.active{color:#fff;border-color:#fff;background:#121212}
+.pill-right{margin-left:auto;color:#a1a1aa;font-size:10.5px;white-space:nowrap;display:flex;align-items:center;gap:8px}
+#viewport-wrap{position:relative;min-height:0;background:#020203;margin:5px 8px 3px;border:1px solid #1f1f22;border-radius:6px;box-shadow:inset 0 0 36px rgba(0,0,0,.92);overflow:hidden}
+#viewport3d{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+#vp-overlay-top{position:absolute;top:7px;left:12px;right:12px;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;color:#a1a1aa;pointer-events:none;z-index:2}
+#vp-overlay-top b{color:#fff}
+#conformer-strip{position:absolute;bottom:7px;left:12px;right:12px;display:none;align-items:center;gap:5px;overflow-x:auto;z-index:3;padding:3px 4px;background:rgba(5,5,7,0.86);border:1px solid #242428;border-radius:3px}
+.conf-chip{padding:2px 7px;font-size:10px;border:1px solid #2c2c32;background:#09090b;color:#a1a1aa;cursor:pointer;border-radius:2px;white-space:nowrap}
+.conf-chip:hover{border-color:#888;color:#fff}
+.conf-chip.active{border-color:#fff;color:#000;background:#f4f4f5;font-weight:700}
+#dihedral-wheel-bar{display:none;align-items:center;gap:6px;font-size:10.5px;color:#d4d4d8;pointer-events:auto;background:rgba(8,8,10,0.9);border:1px solid #3f3f46;padding:2px 8px;border-radius:3px}
+#dihedralSlider{width:110px;accent-color:#ffffff;cursor:pointer}
+#scope-stage{position:relative;min-height:0;background:#020203;margin:4px 8px 6px;border:1px solid #1f1f22;border-radius:6px;box-shadow:inset 0 0 38px rgba(0,0,0,.92);overflow:hidden}
+#scope-stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(255,255,255,.016) 0,rgba(255,255,255,.016) 1px,transparent 1px,transparent 3px),radial-gradient(ellipse at center,transparent 64%,rgba(0,0,0,.5) 100%)}
+#scopeCanvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+#scope-readout{position:absolute;top:8px;right:12px;background:rgba(3,3,4,.88);border:1px solid #242428;padding:5px 9px;font-size:10.5px;color:#ccc;pointer-events:none;white-space:pre;line-height:1.42;z-index:2;border-radius:3px}
+footer{display:flex;align-items:center;justify-content:space-between;padding:0 12px;border-top:1px solid #181818;background:#020202;color:#777;font-size:10.5px;white-space:nowrap;overflow:hidden}
+@media (max-width:960px){main{grid-template-columns:1fr;grid-template-rows:46vh 1fr}#left{border-right:0;border-bottom:1px solid #1c1c1c}}
+</style>
+
+<div id="app">
+  <header>
+    <div class="brand">O<span>/</span>MOLECULE</div>
+    <div class="sep"></div>
+    <select id="presetSel" aria-label="Molecular benchmark preset"></select>
+    <select id="ffModeSel" aria-label="Force field and continuum solvation model" title="Classical potential energy functional from sel/potentials.sel">
+      <option value="uff_vac">UFF (Vacuum)</option>
+      <option value="uff_gb">UFF + Still GB Water</option>
+    </select>
+    <button id="relaxBtn" class="primary" title="Relax geometry via float64 L-BFGS on exact symbolic SEL gradients (Cmd/Ctrl + Enter)">RELAX</button>
+    <button id="ensembleBtn" title="Sample 4,096 torsional conformers or pocket poses in parallel on WebGPU WGSL + float64 Boltzmann certification">ENSEMBLE (4096)</button>
+    <button id="dynBtn" title="Toggle real-time thermal BAOAB Langevin (NVT 300 K) / Velocity-Verlet (NVE) molecular dynamics">DYNAMICS</button>
+    <button id="fitBtn" title="Reset 3D camera &amp; trace cursors">FIT</button>
+    <button id="shareBtn" title="Copy shareable #mol= URL fragment">SHARE</button>
+    <button id="sdfBtn" title="Download relaxed conformer(s) as V2000 SDF">SDF</button>
+    <div class="ledger" id="ledger">sel/potentials.sel · E = <b>—</b> · max |F| = <b>—</b></div>
+  </header>
+
+  <main id="mainGrid">
+    <section id="left">
+      <div id="editor-wrap">
+        <div class="pane-bar">
+          <div style="display:flex;gap:4px;align-items:center">
+            <button id="tabMolInput" class="active">SMILES / SDF / XYZ</button>
+            <button id="tabPocketInput">POCKET PDB</button>
+          </div>
+          <span>⌘↵ PARSE &amp; RELAX</span>
+        </div>
+        <div style="min-height:0;height:100%;position:relative">
+          <textarea id="deck" spellcheck="false" aria-label="Molecular structure input (SMILES, V2000/V3000 SDF, or XYZ)"></textarea>
+          <textarea id="pocketEditor" spellcheck="false" aria-label="Cropped receptor pocket PDB coordinates"></textarea>
+        </div>
+        <div id="refusalBanner" role="alert" aria-live="assertive"></div>
+      </div>
+
+      <div id="bottom-left">
+        <div class="pane-bar">
+          <div style="display:flex;gap:4px;align-items:center">
+            <button id="tab2D" class="active">2D GRAPH (ARIA)</button>
+            <button id="tabEnergy">ENERGETICS &amp; STRAIN</button>
+            <button id="tabPocket" style="display:none">POCKET ATTRIBUTION</button>
+          </div>
+          <div style="display:flex;gap:4px;align-items:center">
+            <button id="toggle2DHBtn" title="Toggle explicit hydrogens on 2D skeletal graph">2D H</button>
+            <button id="expandLeftBtn" title="Toggle wider diagram &amp; table pane">EXPAND</button>
+          </div>
+        </div>
+        <div id="chem2d-pane"><div id="chem2d-box" role="region" aria-label="Accessible 2D chemical structure diagram"></div></div>
+        <div id="energy-box"></div>
+        <div id="pocket-box"></div>
+      </div>
+    </section>
+
+    <section id="right">
+      <div class="bar-strip" aria-label="3D Molecular Viewport Controls">
+        <button class="vtab active" data-repr="ball_stick">BALL &amp; STICK</button>
+        <button class="vtab" data-repr="licorice">LICORICE</button>
+        <button class="vtab" data-repr="vdw">VDW SPHERES</button>
+        <div class="sep"></div>
+        <button class="vtab active" id="btnForces" title="Show exact symbolic SEL Cartesian force vectors (-∇E)">FORCES</button>
+        <button class="vtab active" id="btnContacts" title="Show H-bonds, salt bridges, and steric clash dashes">CONTACTS</button>
+        <button class="vtab active" id="btnPocketVis" style="display:none" title="Toggle receptor binding pocket surface &amp; residues">POCKET</button>
+        <button class="vtab" id="btnSteer" title="Steered Mechanics Mode: drag any atom in 3D while background worker relaxes remaining coordinates!">STEER DRAG</button>
+        <div class="pill-right" id="vpSummaryPill"></div>
+      </div>
+
+      <div id="viewport-wrap" role="region" aria-label="3D Molecular Viewport">
+        <canvas id="viewport3d" role="img" aria-label="3D molecular ball-and-stick structure, pocket surface, and live atomic force vectors"></canvas>
+        <div id="vp-overlay-top">
+          <span id="vpTopLeft">3D · Drag: Orbit · Alt/Right-Drag: Pan · Shift+Drag Atom: <b>Steered Mechanics</b></span>
+          <div id="dihedral-wheel-bar">
+            <span id="dihedralLbl">φ₁</span>
+            <input id="dihedralSlider" type="range" min="-180" max="180" step="2" value="0" aria-label="Scrub rotatable dihedral angle">
+            <button id="scanDihedralBtn" style="padding:1px 6px;font-size:9.8px">SCAN 360°</button>
+          </div>
+        </div>
+        <div id="conformer-strip" aria-label="Boltzmann-ranked conformers"></div>
+      </div>
+
+      <div class="bar-strip" aria-label="Phosphor Energy &amp; Torsion Scope Modes">
+        <button class="vtab active" data-scope="conv">CONVERGENCE E / |F|</button>
+        <button class="vtab" data-scope="torsion">TORSION PROFILE 0..360°</button>
+        <button class="vtab" data-scope="ensemble">BOLTZMANN ENSEMBLE (4096)</button>
+        <button class="vtab" data-scope="dyn">DYNAMICS NVE / NVT</button>
+        <select id="torsionBondSel" style="display:none;padding:1px 6px;font-size:10px" aria-label="Rotatable bond to scan"></select>
+        <select id="dynModeSel" style="display:none;padding:1px 6px;font-size:10px" aria-label="Thermodynamic ensemble">
+          <option value="NVT_300">BAOAB Langevin NVT (300 K)</option>
+          <option value="NVT_500">BAOAB Langevin NVT (500 K)</option>
+          <option value="NVE">Velocity-Verlet NVE (0.5 fs)</option>
+        </select>
+        <div class="pill-right" id="scopeStatsPill"></div>
+      </div>
+
+      <div id="scope-stage" role="region" aria-label="Phosphor Energy and Torsion Oscilloscope">
+        <canvas id="scopeCanvas" role="img" aria-label="Phosphor trace graticule plotting minimization convergence, torsion barriers, Boltzmann histograms, and thermal dynamics"></canvas>
+        <div id="scope-readout" aria-live="polite"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <span id="statusHint">Tab or hover any atom, bond, ring, or ↻ torsion on 2D graph or 3D viewport to probe · Shift+Drag atom in 3D for live steered relaxation</span>
+    <span id="computeBadge">omolecule · Selection Calculus symbolic forces (-∇E)</span>
+  </footer>
+</div>
+
+<script type="module">
+import {
+  decodeMolHash,
+  encodeMolHash,
+  exportSDF,
+  measureAngleDeg,
+  measureBondLength,
+  measureDihedralDeg,
+  rotateDihedralInPlace,
+} from './codec.mjs';
+import {PRESETS} from './presets.mjs';
+import {ChemicalDiagram2D} from './diagram2d.mjs';
+import {MolecularViewport3D} from './viewport3d.mjs';
+
+// ---- DOM References ----
+const presetSel = document.querySelector('#presetSel');
+const ffModeSel = document.querySelector('#ffModeSel');
+const relaxBtn = document.querySelector('#relaxBtn');
+const ensembleBtn = document.querySelector('#ensembleBtn');
+const dynBtn = document.querySelector('#dynBtn');
+const fitBtn = document.querySelector('#fitBtn');
+const shareBtn = document.querySelector('#shareBtn');
+const sdfBtn = document.querySelector('#sdfBtn');
+const ledgerEl = document.querySelector('#ledger');
+
+const deckEl = document.querySelector('#deck');
+const pocketEditor = document.querySelector('#pocketEditor');
+const refusalBanner = document.querySelector('#refusalBanner');
+const tabMolInput = document.querySelector('#tabMolInput');
+const tabPocketInput = document.querySelector('#tabPocketInput');
+
+const mainGrid = document.querySelector('#mainGrid');
+const tab2D = document.querySelector('#tab2D');
+const tabEnergy = document.querySelector('#tabEnergy');
+const tabPocket = document.querySelector('#tabPocket');
+const toggle2DHBtn = document.querySelector('#toggle2DHBtn');
+const expandLeftBtn = document.querySelector('#expandLeftBtn');
+const chem2dPane = document.querySelector('#chem2d-pane');
+const chem2dBox = document.querySelector('#chem2d-box');
+const energyBox = document.querySelector('#energy-box');
+const pocketBox = document.querySelector('#pocket-box');
+
+const btnForces = document.querySelector('#btnForces');
+const btnContacts = document.querySelector('#btnContacts');
+const btnPocketVis = document.querySelector('#btnPocketVis');
+const btnSteer = document.querySelector('#btnSteer');
+const vpSummaryPill = document.querySelector('#vpSummaryPill');
+const vpCanvas = document.querySelector('#viewport3d');
+const dihedralWheelBar = document.querySelector('#dihedral-wheel-bar');
+const dihedralLbl = document.querySelector('#dihedralLbl');
+const dihedralSlider = document.querySelector('#dihedralSlider');
+const scanDihedralBtn = document.querySelector('#scanDihedralBtn');
+const conformerStrip = document.querySelector('#conformer-strip');
+
+const torsionBondSel = document.querySelector('#torsionBondSel');
+const dynModeSel = document.querySelector('#dynModeSel');
+const scopeStatsPill = document.querySelector('#scopeStatsPill');
+const scopeCanvas = document.querySelector('#scopeCanvas');
+const scopeReadout = document.querySelector('#scope-readout');
+const statusHint = document.querySelector('#statusHint');
+const computeBadge = document.querySelector('#computeBadge');
+const scopeCtx = scopeCanvas.getContext('2d');
+
+const DEFAULT_HINT = 'Tab or point at any atom, bond, ring, or ↻ torsion on 2D graph or 3D structure to probe · Shift+Drag atom in 3D for steered mechanics';
+
+// Populate Presets
+for (const p of Object.values(PRESETS)) {
+  const opt = document.createElement('option');
+  opt.value = p.id;
+  opt.textContent = p.label;
+  presetSel.append(opt);
+}
+
+// ---- Application State ----
+let currentTopo = null;
+let currentCoords = null;
+let currentEval = null;
+let currentPocket = null;
+let currentPocketAttr = null;
+let currentFlexibleRes = [];
+
+let convTrace = [];
+let torsionScan = null;
+let activeRotIdx = 0;
+let ensembleData = null;
+let activeConfIdx = 0;
+let dynHistory = [];
+let dynRunning = false;
+
+let scopeMode = 'conv'; // 'conv' | 'torsion' | 'ensemble' | 'dyn'
+let scopeHoverFrac = null;
+let steerPending = false;
+let queuedSteer = null;
+
+// ---- Off-Thread Physics Worker ----
+const worker = new Worker(new URL('./worker.mjs', import.meta.url), {type: 'module'});
+let rpcSeq = 1;
+const pendingRpc = new Map();
+
+worker.onmessage = e => {
+  const msg = e.data;
+  if (msg.cmd === 'ensemble_progress' && msg.progress) {
+    statusHint.textContent = `Relaxing conformer ensemble (${msg.progress.done}/${msg.progress.total}) on ${msg.progress.backend}...`;
+    return;
+  }
+  const wait = pendingRpc.get(msg.id);
+  if (!wait) return;
+  pendingRpc.delete(msg.id);
+  if (msg.ok) wait.resolve(msg);
+  else wait.reject(msg.error);
+};
+
+function callWorker(cmd, payload = {}) {
+  const id = rpcSeq++;
+  return new Promise((resolve, reject) => {
+    pendingRpc.set(id, {resolve, reject});
+    worker.postMessage({id, cmd, solvation: isSolvationOn(), ...payload});
+  });
+}
+
+function isSolvationOn() {
+  return ffModeSel.value === 'uff_gb';
+}
+
+// ---- Synchronized 2D Accessible Chemical Graph & 3D Molecular Viewport ----
+const diagram2d = new ChemicalDiagram2D(chem2dBox, {
+  onHover(target) {
+    viewport3d.setExternalHighlight(target, {lock: false});
+    drawScope();
+  },
+  onSelect(locked, clicked) {
+    viewport3d.setExternalHighlight(locked, {lock: true});
+    syncDihedralWheelToTarget(locked || clicked);
+    drawScope();
+  },
+  onScanTorsion(rotIdx) {
+    activeRotIdx = rotIdx;
+    torsionBondSel.value = String(rotIdx);
+    runTorsionScan(rotIdx);
+  },
+  onSay(txt) {
+    statusHint.textContent = txt || DEFAULT_HINT;
+  },
+});
+
+const viewport3d = new MolecularViewport3D(vpCanvas, {
+  onHover(target) {
+    diagram2d.setExternalHighlight(target, {lock: false});
+    if (target && currentTopo) {
+      if (target.kind === 'atom') {
+        const a = currentTopo.atoms[target.index];
+        const st = currentEval?.atomStrain?.[target.index] ?? 0;
+        const fn = currentEval?.forces ? Math.hypot(currentEval.forces[3 * target.index], currentEval.forces[3 * target.index + 1], currentEval.forces[3 * target.index + 2]) : 0;
+        statusHint.textContent = `Atom #${target.index + 1} ${a.element} (${a.type}) · q=${a.charge >= 0 ? '+' : ''}${a.charge.toFixed(3)}e · strain=${st.toFixed(3)} kcal/mol · ‖F‖=${fn.toFixed(3)} · Shift+Drag to steer in 3D`;
+      } else if (target.kind === 'bond') {
+        const b = currentTopo.bonds[target.index];
+        const r = measureBondLength(currentCoords, b.i, b.j);
+        statusHint.textContent = `Bond ${currentTopo.atoms[b.i].element}${b.i + 1}–${currentTopo.atoms[b.j].element}${b.j + 1} · r=${r.toFixed(4)} Å (r₀=${b.r0.toFixed(3)} Å)`;
+      }
+    } else {
+      statusHint.textContent = DEFAULT_HINT;
+    }
+    drawScope();
+  },
+  onSelect(locked, clicked) {
+    diagram2d.setExternalHighlight(locked, {lock: true});
+    syncDihedralWheelToTarget(locked || clicked);
+    drawScope();
+  },
+  onSteerDrag(atomIndex, targetXYZ) {
+    if (dynRunning) stopDynamics();
+    // Immediate local coordinates preview + non-blocking worker background relaxation
+    if (currentCoords) {
+      currentCoords[3 * atomIndex] = targetXYZ[0];
+      currentCoords[3 * atomIndex + 1] = targetXYZ[1];
+      currentCoords[3 * atomIndex + 2] = targetXYZ[2];
+    }
+    dispatchSteeredDrag(atomIndex, targetXYZ);
+  },
+  onSteerEnd() {
+    statusHint.textContent = 'Steered drag complete · press RELAX to settle to exact local energy minimum';
+  },
+});
+
+async function dispatchSteeredDrag(atomIndex, targetXYZ) {
+  if (steerPending) {
+    queuedSteer = {atomIndex, targetXYZ};
+    return;
+  }
+  steerPending = true;
+  try {
+    const res = await callWorker('steered_drag', {
+      coords: currentCoords,
+      atomIndex,
+      targetXYZ,
+    });
+    currentCoords = res.coords;
+    currentEval = res.eval;
+    if (res.pocketAttr) currentPocketAttr = res.pocketAttr;
+    refreshTelemetryViews(false);
+  } catch { /* ignore transient drag error */ }
+  steerPending = false;
+  if (queuedSteer) {
+    const next = queuedSteer;
+    queuedSteer = null;
+    dispatchSteeredDrag(next.atomIndex, next.targetXYZ);
+  }
+}
+
+function syncDihedralWheelToTarget(target) {
+  if (!currentTopo || !currentTopo.rotatableBonds.length) {
+    dihedralWheelBar.style.display = 'none';
+    return;
+  }
+  let rotIdx = activeRotIdx;
+  if (target?.kind === 'torsion') {
+    rotIdx = target.index;
+  } else if (target?.kind === 'bond') {
+    const found = currentTopo.rotatableBonds.findIndex(r => r.bondIndex === target.index);
+    if (found >= 0) rotIdx = found;
+  }
+  if (rotIdx >= 0 && rotIdx < currentTopo.rotatableBonds.length) {
+    activeRotIdx = rotIdx;
+    const rb = currentTopo.rotatableBonds[rotIdx];
+    const [a, j, k, d] = rb.quartet;
+    const phi = measureDihedralDeg(currentCoords, a, j, k, d);
+    dihedralWheelBar.style.display = 'flex';
+    dihedralLbl.textContent = `φ${rotIdx + 1} (${currentTopo.atoms[j].element}${j + 1}–${currentTopo.atoms[k].element}${k + 1}): ${phi.toFixed(0)}°`;
+    dihedralSlider.value = String(Math.round(phi));
+    torsionBondSel.value = String(rotIdx);
+  }
+}
+
+dihedralSlider.addEventListener('input', async () => {
+  if (!currentTopo || !currentCoords || !currentTopo.rotatableBonds[activeRotIdx]) return;
+  if (dynRunning) stopDynamics();
+  const rb = currentTopo.rotatableBonds[activeRotIdx];
+  const [a, j, k, d] = rb.quartet;
+  const targetDeg = Number(dihedralSlider.value);
+  const curDeg = measureDihedralDeg(currentCoords, a, j, k, d);
+  rotateDihedralInPlace(currentCoords, j, k, rb.movingAtoms, targetDeg - curDeg);
+  dihedralLbl.textContent = `φ${activeRotIdx + 1} (${currentTopo.atoms[j].element}${j + 1}–${currentTopo.atoms[k].element}${k + 1}): ${targetDeg.toFixed(0)}°`;
+  const res = await callWorker('eval', {coords: currentCoords});
+  currentEval = res.eval;
+  if (res.pocketAttr) currentPocketAttr = res.pocketAttr;
+  refreshTelemetryViews(false);
+});
+
+scanDihedralBtn.addEventListener('click', () => runTorsionScan(activeRotIdx));
+
+// ---- Loading, Refusal Handling & Core Physics Workflows ----
+function showRefusal(err) {
+  refusalBanner.style.display = 'block';
+  const loc = err.atomIndex !== null && err.atomIndex !== undefined ? ` [Atom #${err.atomIndex + 1}${err.element ? ` ${err.element}` : ''}]` : '';
+  const rule = err.rule ? ` (${err.rule})` : '';
+  refusalBanner.textContent = `REFUSED${loc}${rule}: ${err.message || err}`;
+  diagram2d.announce(`Structure refused: ${err.message || err}`);
+}
+
+function clearRefusal() {
+  refusalBanner.style.display = 'none';
+  refusalBanner.textContent = '';
+}
+
+async function loadFromEditors({autoRelax = true, defaultScope = null} = {}) {
+  if (dynRunning) stopDynamics();
+  try {
+    const res = await callWorker('load', {
+      deck: deckEl.value,
+      pocketPdb: pocketEditor.value,
+      flexibleResidues: currentFlexibleRes,
+    });
+    clearRefusal();
+    currentTopo = res.topo;
+    currentCoords = res.coords;
+    currentEval = res.eval;
+    currentPocket = res.pocket;
+    currentPocketAttr = res.pocketAttr;
+
+    ensembleData = null;
+    torsionScan = null;
+    activeConfIdx = 0;
+    activeRotIdx = 0;
+    conformerStrip.style.display = 'none';
+    convTrace = [{step: 0, energy: res.eval.total, maxForce: res.eval.maxForce}];
+
+    // Configure pocket UI visibility
+    const hasPocket = Boolean(currentPocket);
+    tabPocket.style.display = hasPocket ? '' : 'none';
+    btnPocketVis.style.display = hasPocket ? '' : 'none';
+    tabPocketInput.textContent = hasPocket ? `POCKET PDB (${currentPocket.atoms.length})` : 'POCKET PDB';
+    if (!hasPocket && pocketBox.style.display === 'block') setLeftTab('2d');
+
+    // Populate rotatable bond selector & dihedral scrub wheel
+    torsionBondSel.innerHTML = '';
+    currentTopo.rotatableBonds.forEach((rb, ri) => {
+      const [a, j, k, d] = rb.quartet;
+      const opt = document.createElement('option');
+      opt.value = String(ri);
+      opt.textContent = `φ${ri + 1}: ${currentTopo.atoms[a].element}${a + 1}-${currentTopo.atoms[j].element}${j + 1}-${currentTopo.atoms[k].element}${k + 1}-${currentTopo.atoms[d].element}${d + 1}`;
+      torsionBondSel.append(opt);
+    });
+    syncDihedralWheelToTarget(null);
+
+    diagram2d.render(currentTopo, currentCoords, currentEval);
+    viewport3d.setMolecule(currentTopo, currentCoords, currentEval, {
+      fit: true,
+      pocket: currentPocket,
+      pocketAttr: currentPocketAttr,
+    });
+    refreshTelemetryViews(true);
+
+    if (autoRelax) {
+      await runRelax({fitAfter: true});
+    }
+    if (defaultScope === 'torsion' && currentTopo.rotatableBonds.length > 0) {
+      await runTorsionScan(0);
+    } else if (defaultScope === 'ensemble') {
+      await runEnsemble();
+    } else {
+      setScopeMode('conv');
+    }
+  } catch (err) {
+    // Keep previous valid molecule intact on screen per owl/behaviors/structure-to-conformer.md!
+    showRefusal(err);
+  }
+}
+
+async function runRelax({fitAfter = false} = {}) {
+  if (!currentTopo) return;
+  if (dynRunning) stopDynamics();
+  relaxBtn.disabled = true;
+  statusHint.textContent = currentPocket
+    ? 'Relaxing ligand pose + flexible pocket sidechains against 0.25 Å SEL trilinear grid...'
+    : 'Minimizing 3D geometry via float64 L-BFGS on symbolic SEL gradients...';
+  try {
+    const res = await callWorker('relax', {coords: currentCoords});
+    currentCoords = res.coords;
+    currentEval = res.eval;
+    convTrace = res.trace || convTrace;
+    if (res.pocket) currentPocket = res.pocket;
+    if (res.pocketAttr) currentPocketAttr = res.pocketAttr;
+    if (fitAfter) viewport3d.fitCamera();
+    setScopeMode('conv');
+    refreshTelemetryViews(true);
+    syncDihedralWheelToTarget(null);
+    statusHint.textContent = `Converged in ${convTrace.length - 1} L-BFGS steps · E = ${currentEval.total.toFixed(4)} kcal/mol · max |F| = ${currentEval.maxForce.toExponential(2)} kcal/(mol·Å)`;
+  } catch (err) {
+    showRefusal(err);
+  } finally {
+    relaxBtn.disabled = false;
+  }
+}
+
+async function runEnsemble() {
+  if (!currentTopo) return;
+  if (dynRunning) stopDynamics();
+  ensembleBtn.disabled = true;
+  statusHint.textContent = 'Launching 4,096-trial torsional conformer ensemble (WebGPU WGSL -> float64 Boltzmann certification)...';
+  try {
+    const res = await callWorker('ensemble', {coords: currentCoords, nTrials: 4096});
+    ensembleData = res.ensemble;
+    if (res.pocketAttr) currentPocketAttr = res.pocketAttr;
+    computeBadge.textContent = `omolecule · ${ensembleData.backend}`;
+
+    if (ensembleData.conformers.length > 0) {
+      selectConformer(0);
+      renderConformerStrip();
+    }
+    setScopeMode('ensemble');
+    statusHint.textContent = `${ensembleData.requestedTrials} trials relaxed in ${ensembleData.elapsedMs.toFixed(0)} ms (${ensembleData.backend}) -> ${ensembleData.conformers.length} unique conformers (RMSD < 0.25 Å)`;
+  } catch (err) {
+    showRefusal(err);
+  } finally {
+    ensembleBtn.disabled = false;
+  }
+}
+
+function renderConformerStrip() {
+  if (!ensembleData || !ensembleData.conformers.length) {
+    conformerStrip.style.display = 'none';
+    return;
+  }
+  conformerStrip.style.display = 'flex';
+  conformerStrip.innerHTML = '';
+  ensembleData.conformers.slice(0, 12).forEach((c, idx) => {
+    const btn = document.createElement('button');
+    btn.className = 'conf-chip' + (idx === activeConfIdx ? ' active' : '');
+    btn.textContent = `#${idx + 1} · +${c.dE.toFixed(2)} kcal · ${c.boltzmannPct.toFixed(1)}%`;
+    btn.title = `Conformer #${idx + 1}: E = ${c.energy.toFixed(4)} kcal/mol, ΔE = +${c.dE.toFixed(4)} kcal/mol, Boltzmann 298K = ${c.boltzmannPct.toFixed(2)}%, heavy-atom RMSD = ${c.rmsdToMin.toFixed(2)} Å`;
+    btn.onclick = () => selectConformer(idx);
+    conformerStrip.append(btn);
+  });
+}
+
+async function selectConformer(idx) {
+  if (!ensembleData?.conformers[idx]) return;
+  activeConfIdx = idx;
+  const c = ensembleData.conformers[idx];
+  currentCoords = new Float64Array(c.coords);
+  currentEval = c.breakdown;
+  if (currentPocket) {
+    const evRes = await callWorker('eval', {coords: currentCoords});
+    currentPocketAttr = evRes.pocketAttr;
+  }
+  renderConformerStrip();
+  syncDihedralWheelToTarget(null);
+  refreshTelemetryViews(true);
+}
+
+async function runTorsionScan(rotIdx = activeRotIdx) {
+  if (!currentTopo) return;
+  if (!currentTopo.rotatableBonds.length) {
+    statusHint.textContent = 'No rotatable single bond in current molecule for 1D dihedral torsion scan';
+    return;
+  }
+  if (dynRunning) stopDynamics();
+  activeRotIdx = rotIdx;
+  statusHint.textContent = `Scanning 36-point relaxed dihedral energy profile (0..360°) for φ${rotIdx + 1}...`;
+  try {
+    const res = await callWorker('torsion_scan', {coords: currentCoords, rotIndex: rotIdx, nPoints: 36});
+    torsionScan = res.scan;
+    setScopeMode('torsion');
+    statusHint.textContent = `Torsion scan φ${rotIdx + 1} complete · rotational barrier ΔE‡ = ${torsionScan.barrier.toFixed(2)} kcal/mol (click scope trace to jump to any dihedral angle!)`;
+  } catch (err) {
+    showRefusal(err);
+  }
+}
+
+async function toggleDynamics() {
+  if (dynRunning) {
+    stopDynamics();
+    return;
+  }
+  if (!currentTopo) return;
+  dynRunning = true;
+  dynBtn.classList.add('active');
+  dynBtn.textContent = '■ STOP MD';
+  setScopeMode('dyn');
+
+  const modeVal = dynModeSel.value;
+  const ensemble = modeVal === 'NVE' ? 'NVE' : 'NVT';
+  const temperatureK = modeVal === 'NVT_500' ? 500.0 : 300.0;
+
+  const init = await callWorker('dynamics_init', {
+    coords: currentCoords,
+    ensemble,
+    temperatureK,
+    dtFs: 0.5,
+  });
+  dynHistory = init.history;
+  loopDynamics(ensemble, temperatureK);
+}
+
+function stopDynamics() {
+  dynRunning = false;
+  dynBtn.classList.remove('active');
+  dynBtn.textContent = 'DYNAMICS';
+}
+
+async function loopDynamics(ensemble, temperatureK) {
+  while (dynRunning) {
+    try {
+      const snap = await callWorker('dynamics_chunk', {nSteps: 14, ensemble, temperatureK});
+      if (!dynRunning) break;
+      currentCoords = snap.coords;
+      if (currentEval) {
+        currentEval.forces = snap.forces;
+        if (snap.atomStrain) currentEval.atomStrain = snap.atomStrain;
+        currentEval.total = snap.ePot;
+      }
+      dynHistory = snap.history;
+      viewport3d.updateFrame(currentCoords, currentEval, currentPocketAttr, currentPocket);
+      diagram2d.updateTelemetry(currentCoords, currentEval);
+      ledgerEl.innerHTML = `sel/potentials.sel · ${ensemble} t = <b>${snap.timeFs.toFixed(0)} fs</b> · T = <b>${snap.tempK.toFixed(0)} K</b> · E_tot = <b>${snap.eTot.toFixed(2)} kcal/mol</b>`;
+      scopeStatsPill.textContent = `${ensemble} · drift = ${(snap.relDrift * 100).toFixed(4)}%`;
+      drawScope();
+      await new Promise(r => requestAnimationFrame(r));
+    } catch {
+      stopDynamics();
+      break;
+    }
+  }
+}
+
+// ---- Energetics, Strain & Pocket Attribution Tables ----
+function refreshTelemetryViews(updateTables = true) {
+  if (!currentTopo || !currentEval) return;
+  const fStr = currentEval.maxForce < 1e-2 ? currentEval.maxForce.toExponential(2) : currentEval.maxForce.toFixed(3);
+  ledgerEl.innerHTML = `sel/potentials.sel · E = <b>${currentEval.total.toFixed(3)} kcal/mol</b> · max |F| = <b>${fStr} kcal/(mol·Å)</b>`;
+
+  const nHeavy = currentTopo.atoms.filter(a => a.element !== 'H').length;
+  const netQ = currentTopo.atoms.reduce((s, a) => s + a.charge, 0);
+  vpSummaryPill.textContent = `${currentTopo.nAtoms} atoms (${nHeavy} heavy) · ${currentTopo.rotatableBonds.length} rotors · Σq = ${netQ.toFixed(2)}e`;
+
+  viewport3d.updateFrame(currentCoords, currentEval, currentPocketAttr, currentPocket);
+  diagram2d.updateTelemetry(currentCoords, currentEval);
+  if (updateTables) {
+    renderEnergeticsTable();
+    renderPocketAttributionTable();
+  }
+  drawScope();
+}
+
+function renderEnergeticsTable() {
+  if (!currentTopo || !currentEval) { energyBox.innerHTML = ''; return; }
+  const ev = currentEval;
+  const rows = [
+    ['Bond Stretch (bond_eg)', ev.bond],
+    ['Angle Bend (uff_angle_eg / angle_eg)', ev.angle],
+    ['Proper Fourier Torsion (torsion_eg)', ev.torsion],
+    ['Out-of-Plane Improper (oop_eg)', ev.improper],
+    ['van der Waals 12-6 / 14-7 (vdw_eg)', ev.vdw],
+    ['Buffered Coulomb Electrostatics (ele_eg)', ev.electrostatic],
+    ['Still Generalized-Born Solvation (gb_pair_eg)', ev.solvation],
+  ];
+  if (currentPocket) rows.push(['Pocket Trilinear Grid (trilinear_eg)', ev.pocket]);
+  const termHtml = rows.map(([k, v]) => `<tr><td>${k}</td><td class="r">${v.toFixed(4)} kcal/mol</td></tr>`).join('');
+
+  // Top strained atoms & bonds
+  const atomList = currentTopo.atoms.map((a, i) => ({
+    i, el: a.element, type: a.type, q: a.charge,
+    strain: ev.atomStrain[i],
+    fNorm: Math.hypot(ev.forces[3 * i], ev.forces[3 * i + 1], ev.forces[3 * i + 2]),
+  })).sort((a, b) => b.strain - a.strain).slice(0, 10);
+
+  const atomRows = atomList.map(a =>
+    `<tr><td>#${a.i + 1} ${a.el} (${a.type})</td><td class="r">${a.q >= 0 ? '+' : ''}${a.q.toFixed(3)}e</td><td class="r">${a.strain.toFixed(3)}</td><td class="r">${a.fNorm.toFixed(3)}</td></tr>`
+  ).join('');
+
+  energyBox.innerHTML = `
+    <div style="color:#666;margin-bottom:4px;letter-spacing:.7px">POTENTIAL ENERGY DECOMPOSITION (${isSolvationOn() ? 'UFF + GB WATER' : 'UFF VACUUM'})</div>
+    <table class="data-table">
+      ${termHtml}
+      <tr><td style="color:#fff;font-weight:700">TOTAL POTENTIAL ENERGY</td><td class="r" style="color:#fff;font-weight:700">${ev.total.toFixed(4)} kcal/mol</td></tr>
+    </table>
+    <div style="color:#666;margin:8px 0 4px;letter-spacing:.7px">HIGHEST ATOMIC STRAIN &amp; SYMBOLIC FORCES (-∇E)</div>
+    <table class="data-table">
+      <tr><th>ATOM</th><th class="r">PEOE q</th><th class="r">STRAIN</th><th class="r">‖F‖</th></tr>
+      ${atomRows}
+    </table>
+    <div class="honesty-note">
+      <b style="color:#d4d4d8">Physical Scope:</b> Classical fixed-charge mechanics (${currentTopo.forceField} + Gasteiger-Marsili PEOE) evaluates exact analytical Cartesian gradients from <code>sel/potentials.sel</code>; it does not model covalent bond breaking/forming, electronic polarization, or quantum charge transfer.
+    </div>`;
+}
+
+function renderPocketAttributionTable() {
+  if (!currentPocket || !currentPocketAttr) { pocketBox.innerHTML = ''; return; }
+  const pa = currentPocketAttr;
+  const resRows = pa.perResidue.slice(0, 9).map(r =>
+    `<tr><td><b style="color:#e4e4e7">${r.resKey}</b> (${r.minDist.toFixed(2)}Å)</td><td class="r">${r.steric.toFixed(2)}</td><td class="r">${r.electrostatic.toFixed(2)}</td><td class="r">${r.hbond.toFixed(2)}</td><td class="r">${r.hydrophobic.toFixed(2)}</td><td class="r" style="color:#fff">${r.total.toFixed(2)}</td></tr>`
+  ).join('');
+
+  const ligRows = [...pa.perAtom].sort((a, b) => a.totalInter - b.totalInter).slice(0, 8).map(a =>
+    `<tr><td>#${a.index + 1} ${a.element} (${a.type})</td><td class="r">${a.totalInter.toFixed(2)}</td><td class="r">${a.hbond.toFixed(2)}</td><td class="r">${a.strain.toFixed(2)}</td></tr>`
+  ).join('');
+
+  pocketBox.innerHTML = `
+    <div style="color:#666;margin-bottom:4px;letter-spacing:.7px">LIGAND-POCKET SCORE &amp; INTERNAL STRAIN LEDGER (0.25 Å GRID)</div>
+    <table class="data-table">
+      <tr><td>Intermolecular Interaction (Pairwise Exact)</td><td class="r">${pa.intermolecularEnergy.toFixed(3)} kcal/mol</td></tr>
+      <tr><td>Intermolecular Interaction (0.25 Å Trilinear Grid)</td><td class="r">${pa.gridIntermolecularEnergy.toFixed(3)} kcal/mol</td></tr>
+      <tr><td>Internal Ligand Conformational Strain (ΔE_strain ≥ 0)</td><td class="r" style="color:${pa.internalStrain > 3.0 ? '#fca5a5' : '#e4e4e7'}">+${pa.internalStrain.toFixed(3)} kcal/mol</td></tr>
+      <tr><td style="color:#fff;font-weight:700">COMBINED POSE SCORE (E_inter + ΔE_strain)</td><td class="r" style="color:#fff;font-weight:700">${pa.totalPoseScore.toFixed(3)} kcal/mol</td></tr>
+    </table>
+    <div style="color:#666;margin:8px 0 4px;letter-spacing:.7px">PER-RESIDUE INTERACTION ATTRIBUTION (kcal/mol)</div>
+    <table class="data-table">
+      <tr><th>RESIDUE</th><th class="r">STER</th><th class="r">ELEC</th><th class="r">HBOND</th><th class="r">HYDR</th><th class="r">SUM</th></tr>
+      ${resRows}
+    </table>
+    <div style="color:#666;margin:8px 0 4px;letter-spacing:.7px">PER-LIGAND-ATOM INTERACTION &amp; STRAIN</div>
+    <table class="data-table">
+      <tr><th>ATOM</th><th class="r">E_INTER</th><th class="r">HBOND</th><th class="r">STRAIN</th></tr>
+      ${ligRows}
+    </table>`;
+}
+
+// ---- Phosphor CRT Energy / Torsion / Boltzmann / Dynamics Oscilloscope ----
+function strokePhosphor(g, dpr, color, width, dash = []) {
+  g.save();
+  g.lineJoin = 'round';
+  g.lineCap = 'round';
+  g.setLineDash(dash);
+  g.strokeStyle = color;
+  g.globalAlpha = 0.16;
+  g.lineWidth = width * 4.0;
+  g.shadowColor = '#ffffff';
+  g.shadowBlur = 9 * dpr;
+  g.stroke();
+  g.globalAlpha = 0.95;
+  g.shadowBlur = 2 * dpr;
+  g.lineWidth = width;
+  g.stroke();
+  g.restore();
+}
+
+function drawScopeGraticule(g, pad, pw, ph, xMin, xMax, yMin, yMax, xFmt, yFmt, dpr) {
+  g.save();
+  g.fillStyle = '#040506';
+  g.fillRect(pad.l, pad.t, pw, ph);
+  const nx = 10, ny = 6;
+  g.font = `${9.5 * dpr}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  g.fillStyle = '#686b72';
+
+  for (let i = 0; i <= ny; i++) {
+    const f = i / ny, y = pad.t + f * ph;
+    g.strokeStyle = i === ny / 2 ? '#262930' : '#15171b';
+    g.beginPath(); g.moveTo(pad.l, y); g.lineTo(pad.l + pw, y); g.stroke();
+    if (i % 2 === 0) {
+      g.textAlign = 'right'; g.textBaseline = 'middle';
+      g.fillText(yFmt(yMax - f * (yMax - yMin)), pad.l - 7 * dpr, y);
+    }
+  }
+  for (let i = 0; i <= nx; i++) {
+    const f = i / nx, x = pad.l + f * pw;
+    g.strokeStyle = i === nx / 2 ? '#262930' : '#15171b';
+    g.beginPath(); g.moveTo(x, pad.t); g.lineTo(x, pad.t + ph); g.stroke();
+    if (i % 2 === 0) {
+      g.textAlign = 'center'; g.textBaseline = 'top';
+      g.fillText(xFmt(xMin + f * (xMax - xMin)), x, pad.t + ph + 5 * dpr);
+    }
+  }
+  g.strokeStyle = '#2d3037';
+  g.strokeRect(pad.l, pad.t, pw, ph);
+  g.restore();
+}
+
+function drawScope() {
+  const rect = scopeCanvas.parentElement?.getBoundingClientRect();
+  if (!rect) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(20, Math.round(rect.width * dpr));
+  const h = Math.max(20, Math.round(rect.height * dpr));
+  if (scopeCanvas.width !== w || scopeCanvas.height !== h) {
+    scopeCanvas.width = w;
+    scopeCanvas.height = h;
+  }
+  const g = scopeCtx;
+  g.clearRect(0, 0, w, h);
+  const pad = {l: 58 * dpr, r: 18 * dpr, t: 14 * dpr, b: 24 * dpr};
+  const pw = Math.max(20, w - pad.l - pad.r);
+  const ph = Math.max(20, h - pad.t - pad.b);
+
+  if (scopeMode === 'conv') {
+    const pts = convTrace.length ? convTrace : [{step: 0, energy: 0, maxForce: 0}];
+    const xMax = Math.max(1, pts[pts.length - 1].step);
+    let eMin = Infinity, eMax = -Infinity;
+    let lfMin = -4, lfMax = 2;
+    for (const p of pts) {
+      if (p.energy < eMin) eMin = p.energy;
+      if (p.energy > eMax) eMax = p.energy;
+      const lf = Math.log10(Math.max(1e-6, p.maxForce));
+      if (lf < lfMin) lfMin = lf;
+      if (lf > lfMax) lfMax = lf;
+    }
+    if (Math.abs(eMax - eMin) < 0.2) { eMin -= 0.1; eMax += 0.1; }
+    const ePad = 0.08 * (eMax - eMin);
+    eMin -= ePad; eMax += ePad;
+
+    drawScopeGraticule(g, pad, pw, ph, 0, xMax, eMin, eMax, v => `${Math.round(v)}`, v => `${v.toFixed(1)}`, dpr);
+
+    // Log10(|F|_max) dashed grey trace
+    g.beginPath();
+    pts.forEach((p, idx) => {
+      const x = pad.l + (p.step / xMax) * pw;
+      const lf = Math.log10(Math.max(1e-6, p.maxForce));
+      const y = pad.t + ((lfMax - lf) / Math.max(1e-6, lfMax - lfMin)) * ph;
+      if (idx === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    });
+    strokePhosphor(g, dpr, '#9ca3af', 1.3 * dpr, [5 * dpr, 3.5 * dpr]);
+
+    // Total Energy E(step) solid white phosphor trace
+    g.beginPath();
+    pts.forEach((p, idx) => {
+      const x = pad.l + (p.step / xMax) * pw;
+      const y = pad.t + ((eMax - p.energy) / Math.max(1e-6, eMax - eMin)) * ph;
+      if (idx === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    });
+    strokePhosphor(g, dpr, '#ffffff', 1.85 * dpr);
+
+    const kProbe = scopeHoverFrac !== null ? Math.min(pts.length - 1, Math.max(0, Math.round(scopeHoverFrac * (pts.length - 1)))) : pts.length - 1;
+    const pr = pts[kProbe];
+    if (scopeHoverFrac !== null) {
+      const cx = pad.l + (pr.step / xMax) * pw;
+      g.strokeStyle = 'rgba(255,255,255,0.35)';
+      g.beginPath(); g.moveTo(cx, pad.t); g.lineTo(cx, pad.t + ph); g.stroke();
+    }
+    scopeReadout.textContent = `L-BFGS STEP ${pr.step}/${xMax}\nE     = ${pr.energy.toFixed(4)} kcal/mol\nmax|F|= ${pr.maxForce.toExponential(2)} kcal/(mol·Å)`;
+    scopeStatsPill.textContent = `white: E (kcal/mol) · dashed: log₁₀ max‖F‖`;
+    return;
+  }
+
+  if (scopeMode === 'torsion') {
+    if (!torsionScan) {
+      drawScopeGraticule(g, pad, pw, ph, -180, 180, 0, 5, v => `${v.toFixed(0)}°`, v => `${v.toFixed(1)}`, dpr);
+      scopeReadout.textContent = currentTopo?.rotatableBonds.length
+        ? 'Click SCAN 360° or a ↻ torsion badge\nto plot relaxed dihedral energy barrier'
+        : 'Molecule has 0 rotatable single bonds';
+      return;
+    }
+    const yMax = Math.max(1.0, torsionScan.barrier * 1.14);
+    drawScopeGraticule(g, pad, pw, ph, -180, 180, 0, yMax, v => `${v.toFixed(0)}°`, v => `${v.toFixed(1)}`, dpr);
+
+    g.beginPath();
+    torsionScan.angles.forEach((ang, idx) => {
+      const x = pad.l + ((ang + 180) / 360) * pw;
+      const y = pad.t + ((yMax - torsionScan.relEnergies[idx]) / yMax) * ph;
+      if (idx === 0) g.moveTo(x, y); else g.lineTo(x, y);
+    });
+    strokePhosphor(g, dpr, '#ffffff', 1.9 * dpr);
+
+    // Current dihedral angle vertical marker
+    const [a, j, k, d] = torsionScan.quartet;
+    const curPhi = currentCoords ? measureDihedralDeg(currentCoords, a, j, k, d) : 0;
+    const curX = pad.l + ((curPhi + 180) / 360) * pw;
+    g.strokeStyle = '#e4e4e7';
+    g.setLineDash([3 * dpr, 3 * dpr]);
+    g.beginPath(); g.moveTo(curX, pad.t); g.lineTo(curX, pad.t + ph); g.stroke();
+    g.setLineDash([]);
+
+    const kProbe = scopeHoverFrac !== null ? Math.min(torsionScan.angles.length - 1, Math.max(0, Math.round(scopeHoverFrac * (torsionScan.angles.length - 1)))) : 0;
+    scopeReadout.textContent = `DIHEDRAL φ${activeRotIdx + 1} PROFILE\nBarrier ΔE‡ = ${torsionScan.barrier.toFixed(2)} kcal/mol\nφ_now = ${curPhi.toFixed(1)}°${scopeHoverFrac !== null ? ` · cursor ${torsionScan.angles[kProbe].toFixed(0)}° (+${torsionScan.relEnergies[kProbe].toFixed(2)})` : ''}`;
+    scopeStatsPill.textContent = `Click curve to inspect 3D relaxed frame at φ`;
+    return;
+  }
+
+  if (scopeMode === 'ensemble') {
+    if (!ensembleData || !ensembleData.conformers.length) {
+      drawScopeGraticule(g, pad, pw, ph, 0, 10, 0, 100, v => `+${v.toFixed(1)}`, v => `${v.toFixed(0)}%`, dpr);
+      scopeReadout.textContent = 'Press ENSEMBLE (4096) in top bar\nto run batched torsional relaxation';
+      return;
+    }
+    const confs = ensembleData.conformers;
+    const maxDE = Math.max(2.5, Math.min(15.0, (confs[confs.length - 1]?.dE || 3.0) * 1.15));
+    const maxPct = Math.max(20, Math.ceil((confs[0]?.boltzmannPct || 50) * 1.15));
+    drawScopeGraticule(g, pad, pw, ph, 0, maxDE, 0, maxPct, v => `+${v.toFixed(1)}`, v => `${v.toFixed(0)}%`, dpr);
+
+    // Background 24-bin trial density histogram across all 4,096 relaxed trials
+    const nBins = 24;
+    const bins = new Int32Array(nBins);
+    const e0 = ensembleData.globalMinEnergy;
+    for (const e of ensembleData.allTrialEnergies) {
+      const de = e - e0;
+      if (de >= 0 && de <= maxDE) {
+        const b = Math.min(nBins - 1, Math.floor((de / maxDE) * nBins));
+        bins[b]++;
+      }
+    }
+    const maxBin = Math.max(1, ...bins);
+    g.fillStyle = 'rgba(161,161,170,0.18)';
+    for (let b = 0; b < nBins; b++) {
+      if (!bins[b]) continue;
+      const bx = pad.l + (b / nBins) * pw;
+      const bw = (pw / nBins) - 1.5 * dpr;
+      const bh = (bins[b] / maxBin) * ph * 0.78;
+      g.fillRect(bx, pad.t + ph - bh, Math.max(1, bw), bh);
+    }
+
+    // Discrete certified float64 conformer Boltzmann stems!
+    confs.forEach((c, idx) => {
+      if (c.dE > maxDE) return;
+      const x = pad.l + (c.dE / maxDE) * pw;
+      const y = pad.t + ((maxPct - c.boltzmannPct) / maxPct) * ph;
+      const isAct = idx === activeConfIdx;
+      g.strokeStyle = isAct ? '#ffffff' : '#a1a1aa';
+      g.lineWidth = (isAct ? 2.6 : 1.5) * dpr;
+      g.beginPath(); g.moveTo(x, pad.t + ph); g.lineTo(x, y); g.stroke();
+      g.fillStyle = isAct ? '#ffffff' : '#d4d4d8';
+      g.beginPath(); g.arc(x, y, (isAct ? 4.2 : 2.8) * dpr, 0, Math.PI * 2); g.fill();
+    });
+
+    const cur = confs[activeConfIdx] || confs[0];
+    scopeReadout.textContent = `ENSEMBLE (${ensembleData.requestedTrials} TRIALS -> ${confs.length} UNIQUE)\nConf #${activeConfIdx + 1}: E = ${cur.energy.toFixed(3)} kcal/mol\nΔE = +${cur.dE.toFixed(3)} kcal · Pop(298K) = ${cur.boltzmannPct.toFixed(1)}%`;
+    scopeStatsPill.textContent = `Stems: float64 Boltzmann % (298.15 K) · Bars: 4,096-trial density`;
+    return;
+  }
+
+  if (scopeMode === 'dyn') {
+    const pts = dynHistory.length > 1 ? dynHistory : [{timeFs: 0, ePot: 0, eKin: 0, eTot: 0, tempK: 0}, {timeFs: 10, ePot: 0, eKin: 0, eTot: 0, tempK: 0}];
+    const tMin = pts[0].timeFs, tMax = Math.max(tMin + 1, pts[pts.length - 1].timeFs);
+    let yMin = Infinity, yMax = -Infinity;
+    for (const p of pts) {
+      yMin = Math.min(yMin, p.ePot, p.eKin, p.eTot);
+      yMax = Math.max(yMax, p.ePot, p.eKin, p.eTot);
+    }
+    if (Math.abs(yMax - yMin) < 0.5) { yMin -= 0.5; yMax += 0.5; }
+    const padY = 0.1 * (yMax - yMin);
+    yMin -= padY; yMax += padY;
+
+    drawScopeGraticule(g, pad, pw, ph, tMin, tMax, yMin, yMax, v => `${v.toFixed(0)}fs`, v => `${v.toFixed(1)}`, dpr);
+
+    const plotKey = (key, col, wLine, dash = []) => {
+      g.beginPath();
+      pts.forEach((p, idx) => {
+        const x = pad.l + ((p.timeFs - tMin) / (tMax - tMin)) * pw;
+        const y = pad.t + ((yMax - p[key]) / (yMax - yMin)) * ph;
+        if (idx === 0) g.moveTo(x, y); else g.lineTo(x, y);
+      });
+      strokePhosphor(g, dpr, col, wLine * dpr, dash);
+    };
+    plotKey('eKin', '#71717a', 1.25, [3 * dpr, 3 * dpr]);
+    plotKey('ePot', '#a1a1aa', 1.45);
+    plotKey('eTot', '#ffffff', 1.9);
+
+    const last = pts[pts.length - 1];
+    scopeReadout.textContent = `THERMAL DYNAMICS (t = ${last.timeFs.toFixed(1)} fs)\nE_tot = ${last.eTot.toFixed(3)} · E_pot = ${last.ePot.toFixed(3)}\nE_kin = ${last.eKin.toFixed(3)} · T = ${last.tempK.toFixed(1)} K`;
+  }
+}
+
+// Interactive Scope Pointer Inspection & Torsion/Conformer Clicking
+scopeCanvas.addEventListener('pointermove', e => {
+  const rect = scopeCanvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const padL = 58, padR = 18;
+  const frac = (e.clientX - rect.left - padL) / Math.max(10, rect.width - padL - padR);
+  scopeHoverFrac = (frac >= 0 && frac <= 1) ? frac : null;
+  drawScope();
+});
+scopeCanvas.addEventListener('pointerleave', () => { scopeHoverFrac = null; drawScope(); });
+scopeCanvas.addEventListener('click', async e => {
+  const rect = scopeCanvas.getBoundingClientRect();
+  const padL = 58, padR = 18;
+  const frac = (e.clientX - rect.left - padL) / Math.max(10, rect.width - padL - padR);
+  if (frac < 0 || frac > 1) return;
+  if (scopeMode === 'torsion' && torsionScan?.frames?.length) {
+    const idx = Math.min(torsionScan.frames.length - 1, Math.max(0, Math.round(frac * (torsionScan.frames.length - 1))));
+    currentCoords = new Float64Array(torsionScan.frames[idx]);
+    const res = await callWorker('eval', {coords: currentCoords});
+    currentEval = res.eval;
+    syncDihedralWheelToTarget({kind: 'torsion', index: activeRotIdx});
+    refreshTelemetryViews(true);
+  } else if (scopeMode === 'ensemble' && ensembleData?.conformers?.length) {
+    const confs = ensembleData.conformers;
+    const maxDE = Math.max(2.5, Math.min(15.0, (confs[confs.length - 1]?.dE || 3.0) * 1.15));
+    const targetDE = frac * maxDE;
+    let bestIdx = 0, bestDiff = Infinity;
+    confs.forEach((c, i) => {
+      const df = Math.abs(c.dE - targetDE);
+      if (df < bestDiff) { bestDiff = df; bestIdx = i; }
+    });
+    selectConformer(bestIdx);
+  }
+});
+
+// ---- UI Tab & Button Wiring ----
+function setLeftTab(which) {
+  tab2D.classList.toggle('active', which === '2d');
+  tabEnergy.classList.toggle('active', which === 'energy');
+  tabPocket.classList.toggle('active', which === 'pocket');
+  chem2dPane.style.display = which === '2d' ? '' : 'none';
+  energyBox.style.display = which === 'energy' ? 'block' : 'none';
+  pocketBox.style.display = which === 'pocket' ? 'block' : 'none';
+}
+tab2D.onclick = () => setLeftTab('2d');
+tabEnergy.onclick = () => setLeftTab('energy');
+tabPocket.onclick = () => setLeftTab('pocket');
+
+tabMolInput.onclick = () => {
+  tabMolInput.classList.add('active');
+  tabPocketInput.classList.remove('active');
+  deckEl.style.display = 'block';
+  pocketEditor.style.display = 'none';
+};
+tabPocketInput.onclick = () => {
+  tabPocketInput.classList.add('active');
+  tabMolInput.classList.remove('active');
+  deckEl.style.display = 'none';
+  pocketEditor.style.display = 'block';
+};
+
+toggle2DHBtn.onclick = () => {
+  const next = !diagram2d.showHydrogens;
+  toggle2DHBtn.classList.toggle('active', next);
+  diagram2d.setShowHydrogens(next);
+};
+
+expandLeftBtn.onclick = () => {
+  const wide = mainGrid.classList.toggle('wide-left');
+  expandLeftBtn.classList.toggle('active', wide);
+  viewport3d.draw();
+  drawScope();
+};
+
+document.querySelectorAll('[data-repr]').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('[data-repr]').forEach(b => b.classList.toggle('active', b === btn));
+    viewport3d.repr = btn.dataset.repr;
+    viewport3d.draw();
+  };
+});
+
+btnForces.onclick = () => {
+  viewport3d.showForces = !viewport3d.showForces;
+  btnForces.classList.toggle('active', viewport3d.showForces);
+  viewport3d.draw();
+};
+btnContacts.onclick = () => {
+  viewport3d.showContacts = !viewport3d.showContacts;
+  btnContacts.classList.toggle('active', viewport3d.showContacts);
+  viewport3d.draw();
+};
+btnPocketVis.onclick = () => {
+  viewport3d.showPocket = !viewport3d.showPocket;
+  btnPocketVis.classList.toggle('active', viewport3d.showPocket);
+  viewport3d.draw();
+};
+btnSteer.onclick = () => {
+  viewport3d.steerMode = !viewport3d.steerMode;
+  btnSteer.classList.toggle('active', viewport3d.steerMode);
+  statusHint.textContent = viewport3d.steerMode
+    ? 'STEER DRAG ACTIVE: Drag any atom directly in 3D to pull it while remaining atoms relax live!'
+    : DEFAULT_HINT;
+};
+
+function setScopeMode(mode) {
+  scopeMode = mode;
+  document.querySelectorAll('[data-scope]').forEach(b => b.classList.toggle('active', b.dataset.scope === mode));
+  torsionBondSel.style.display = (mode === 'torsion' && currentTopo?.rotatableBonds.length > 0) ? '' : 'none';
+  dynModeSel.style.display = mode === 'dyn' ? '' : 'none';
+  drawScope();
+}
+
+document.querySelectorAll('[data-scope]').forEach(btn => {
+  btn.onclick = () => {
+    const m = btn.dataset.scope;
+    setScopeMode(m);
+    if (m === 'torsion' && !torsionScan && currentTopo?.rotatableBonds.length > 0) {
+      runTorsionScan(activeRotIdx);
+    }
+  };
+});
+
+torsionBondSel.onchange = () => {
+  activeRotIdx = Number(torsionBondSel.value) || 0;
+  runTorsionScan(activeRotIdx);
+};
+
+presetSel.onchange = () => {
+  const p = PRESETS[presetSel.value];
+  if (!p) return;
+  deckEl.value = p.deck;
+  pocketEditor.value = p.pocketPdb || '';
+  currentFlexibleRes = p.flexibleResidues || [];
+  ffModeSel.value = p.solvation ? 'uff_gb' : 'uff_vac';
+  if (p.pocketPdb) setLeftTab('pocket');
+  else setLeftTab('2d');
+  loadFromEditors({autoRelax: true, defaultScope: p.defaultScope});
+};
+
+ffModeSel.onchange = async () => {
+  if (!currentTopo) return;
+  const res = await callWorker('eval', {coords: currentCoords});
+  currentEval = res.eval;
+  refreshTelemetryViews(true);
+};
+
+relaxBtn.onclick = () => loadFromEditors({autoRelax: true});
+ensembleBtn.onclick = () => runEnsemble();
+dynBtn.onclick = () => toggleDynamics();
+fitBtn.onclick = () => {
+  viewport3d.fitCamera();
+  viewport3d.draw();
+  scopeHoverFrac = null;
+  drawScope();
+};
+
+shareBtn.onclick = async () => {
+  const hash = encodeMolHash(deckEl.value, pocketEditor.value.trim());
+  history.replaceState(null, '', hash);
+  try {
+    await navigator.clipboard.writeText(location.href);
+    shareBtn.textContent = 'COPIED';
+  } catch {
+    shareBtn.textContent = 'HASH SET';
+  }
+  setTimeout(() => { shareBtn.textContent = 'SHARE'; }, 1400);
+};
+
+sdfBtn.onclick = () => {
+  if (!currentTopo || !currentCoords) return;
+  const frames = ensembleData?.conformers?.length
+    ? ensembleData.conformers
+    : [{coords: currentCoords, energy: currentEval?.total}];
+  const sdfText = exportSDF(currentTopo, frames);
+  const blob = new Blob([sdfText], {type: 'chemical/x-mdl-sdfile'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${(presetSel.value || 'molecule').replace(/[^a-z0-9_-]/gi, '_')}.sdf`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+window.addEventListener('keydown', e => {
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+    e.preventDefault();
+    loadFromEditors({autoRelax: true});
+  }
+});
+
+window.addEventListener('resize', () => {
+  viewport3d.draw();
+  drawScope();
+});
+
+// ---- Boot from #mol= URL fragment or Default Preset 01 (Aspirin) ----
+const fromHash = decodeMolHash(location.hash);
+if (fromHash && fromHash.mol) {
+  deckEl.value = fromHash.mol;
+  pocketEditor.value = fromHash.pdb || '';
+  loadFromEditors({autoRelax: true});
+} else {
+  presetSel.value = 'aspirin';
+  const p0 = PRESETS.aspirin;
+  deckEl.value = p0.deck;
+  pocketEditor.value = p0.pocketPdb;
+  currentFlexibleRes = p0.flexibleResidues;
+  loadFromEditors({autoRelax: true, defaultScope: p0.defaultScope});
+}
+</script>
+</html>
