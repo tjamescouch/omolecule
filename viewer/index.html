@@ -257,6 +257,7 @@ let ensembleData = null;
 let activeConfIdx = 0;
 let dynHistory = [];
 let dynRunning = false;
+let loadGeneration = 0;
 
 let scopeMode = 'conv'; // 'conv' | 'torsion' | 'ensemble' | 'dyn'
 let scopeHoverFrac = null;
@@ -435,12 +436,14 @@ function clearRefusal() {
 
 async function loadFromEditors({autoRelax = true, defaultScope = null} = {}) {
   if (dynRunning) stopDynamics();
+  const gen = ++loadGeneration;
   try {
     const res = await callWorker('load', {
       deck: deckEl.value,
       pocketPdb: pocketEditor.value,
       flexibleResidues: currentFlexibleRes,
     });
+    if (gen !== loadGeneration) return;
     clearRefusal();
     currentTopo = res.topo;
     currentCoords = res.coords;
@@ -630,10 +633,11 @@ function stopDynamics() {
 }
 
 async function loopDynamics(ensemble, temperatureK) {
-  while (dynRunning) {
+  const gen = loadGeneration;
+  while (dynRunning && gen === loadGeneration) {
     try {
       const snap = await callWorker('dynamics_chunk', {nSteps: 14, ensemble, temperatureK});
-      if (!dynRunning) break;
+      if (!dynRunning || gen !== loadGeneration) break;
       currentCoords = snap.coords;
       if (currentEval) {
         currentEval.forces = snap.forces;

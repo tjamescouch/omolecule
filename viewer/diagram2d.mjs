@@ -128,6 +128,9 @@ export class ChemicalDiagram2D {
     this.topo = topo;
     this.coords = coords;
     this.evalData = evalData;
+    this.hovered = null;
+    this.selected = null;
+    this.#hideTip();
     this.svg?.remove();
 
     const SCALE = 38.0; // Angstrom-like layout units -> crisp SVG pixels
@@ -542,9 +545,10 @@ export class ChemicalDiagram2D {
   }
 
   #atomMetrics(i) {
-    const a = this.topo.atoms[i];
+    const a = this.topo?.atoms?.[i];
+    if (!a) return {a: {element: 'C', type: 'C_3', hybridization: 'sp3', charge: 0, chiral: ''}, fNorm: 0, strain: 0};
     const f = this.evalData?.forces;
-    const fNorm = f ? Math.hypot(f[3 * i], f[3 * i + 1], f[3 * i + 2]) : 0;
+    const fNorm = (f && 3 * i + 2 < f.length) ? Math.hypot(f[3 * i], f[3 * i + 1], f[3 * i + 2]) : 0;
     const strain = this.evalData?.atomStrain?.[i] ?? 0;
     return {a, fNorm, strain};
   }

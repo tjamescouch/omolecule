@@ -528,6 +528,7 @@ export class MolecularViewport3D {
       for (const pr of this.topo.nonbondedPairs) {
         if (pr.is14) continue;
         const ai = this.topo.atoms[pr.i], ak = this.topo.atoms[pr.k];
+        if (!ai || !ak) continue;
         const d = measureBondLength(this.coords, pr.i, pr.k);
         const p1 = this.projectedAtoms[pr.i], p2 = this.projectedAtoms[pr.k];
         if (d < 0.72 * (ai.rvdw + ak.rvdw)) {
