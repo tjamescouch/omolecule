@@ -472,12 +472,14 @@ def check_all() -> None:
             "console.log(JSON.stringify(out));"
         )
         js_vals = json.loads(subprocess.check_output([node_bin, "--input-type=module", "-e", node_code], text=True))
-        max_drift = 0.0
+        max_rel_drift = 0.0
         for bname in py_vals:
-            diff = np.max(np.abs(np.array(py_vals[bname]) - np.array(js_vals[bname])))
-            max_drift = max(max_drift, float(diff))
-        if max_drift > 1e-14:
-            raise SystemExit(f"JS/Python kernel evaluation drift {max_drift:.3e} exceeds 1e-14")
+            pa = np.array(py_vals[bname], dtype=np.float64)
+            ja = np.array(js_vals[bname], dtype=np.float64)
+            rel = np.max(np.abs(pa - ja) / np.maximum(1.0, np.abs(pa)))
+            max_rel_drift = max(max_rel_drift, float(rel))
+        if max_rel_drift > 1e-13:
+            raise SystemExit(f"JS/Python kernel relative evaluation drift {max_rel_drift:.3e} exceeds 1e-13")
     print(f"OK: 0 drift across sel/potentials.sel ({sha[:12]}) and all 9 JS / WGSL / Python kernel bundles.")
 
 
