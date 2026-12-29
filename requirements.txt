@@ -1,0 +1,6 @@
+numpy>=1.24
+scipy>=1.11
+pytest>=8.0
+pytest-xdist>=3.5
+# Differential verification oracle used strictly in tests/ (zero runtime rdkit dependency in src/):
+rdkit>=2024.3
