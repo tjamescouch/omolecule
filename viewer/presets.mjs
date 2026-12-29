@@ -1,0 +1,192 @@
+// 10 scientifically authentic, 100% benign therapeutic & biophysical benchmark presets
+// matching owl/constraints.md (public textbook/PDB therapeutic benchmarks, zero controlled/toxic targets).
+
+// Cropped COX-1/COX-2 catalytic pocket active site (Arg120 salt-bridge gate, Tyr355 H-bond partner,
+// Tyr385 catalytic radical donor, Ser530 acetylation target, Val349/Leu352/Trp387 hydrophobic channel).
+const COX_POCKET_PDB = [
+  'REMARK   Cropped Cyclooxygenase Active-Site Catalytic Pocket (12 A binding cavity)',
+  'ATOM      1  CA  ARG A 120      -4.620  -1.850   0.320  1.00 18.20           C',
+  'ATOM      2  CB  ARG A 120      -3.840  -0.980   1.280  1.00 18.50           C',
+  'ATOM      3  CG  ARG A 120      -3.320  -1.690   2.510  1.00 19.10           C',
+  'ATOM      4  CD  ARG A 120      -2.610  -0.780   3.490  1.00 19.40           C',
+  'ATOM      5  NE  ARG A 120      -2.180   0.460   2.850  1.00 19.00           N',
+  'ATOM      6  CZ  ARG A 120      -1.860   1.580   3.490  1.00 18.80           C',
+  'ATOM      7  NH1 ARG A 120      -1.920   1.650   4.820  1.00 19.20           N',
+  'ATOM      8  NH2 ARG A 120      -1.480   2.650   2.810  1.00 18.70           N',
+  'ATOM      9  CA  TYR A 355      -3.950   4.120  -1.350  1.00 17.40           C',
+  'ATOM     10  CB  TYR A 355      -3.120   3.280  -0.380  1.00 17.80           C',
+  'ATOM     11  CG  TYR A 355      -2.540   4.020   0.800  1.00 18.00           C',
+  'ATOM     12  CD1 TYR A 355      -3.280   4.950   1.530  1.00 18.30           C',
+  'ATOM     13  CE1 TYR A 355      -2.750   5.620   2.620  1.00 18.60           C',
+  'ATOM     14  CZ  TYR A 355      -1.450   5.360   2.990  1.00 18.40           C',
+  'ATOM     15  OH  TYR A 355      -0.920   4.380   2.180  1.00 18.10           O',
+  'ATOM     16  CD2 TYR A 355      -1.240   3.780   1.220  1.00 18.20           C',
+  'ATOM     17  CE2 TYR A 355      -0.700   4.450   2.310  1.00 18.50           C',
+  'ATOM     18  CA  SER A 530       3.450  -2.980   1.420  1.00 16.90           C',
+  'ATOM     19  CB  SER A 530       2.420  -1.950   1.890  1.00 17.20           C',
+  'ATOM     20  OG  SER A 530       1.680  -1.420   0.810  1.00 17.50           O',
+  'ATOM     21  CA  TYR A 385       4.850   2.150  -1.640  1.00 17.60           C',
+  'ATOM     22  CB  TYR A 385       3.950   1.850  -0.450  1.00 17.90           C',
+  'ATOM     23  CG  TYR A 385       3.120   0.610  -0.620  1.00 18.10           C',
+  'ATOM     24  CD1 TYR A 385       3.680  -0.620  -0.880  1.00 18.40           C',
+  'ATOM     25  CE1 TYR A 385       2.910  -1.760  -1.020  1.00 18.50           C',
+  'ATOM     26  CZ  TYR A 385       1.540  -1.660  -0.900  1.00 18.30           C',
+  'ATOM     27  OH  TYR A 385       0.780  -2.780  -1.050  1.00 18.90           O',
+  'ATOM     28  CA  VAL A 349      -1.850  -3.820  -2.450  1.00 19.00           C',
+  'ATOM     29  CB  VAL A 349      -1.120  -2.680  -3.180  1.00 19.30           C',
+  'ATOM     30  CG1 VAL A 349      -0.420  -3.180  -4.440  1.00 19.80           C',
+  'ATOM     31  CG2 VAL A 349      -2.080  -1.550  -3.520  1.00 19.60           C',
+  'ATOM     32  CA  LEU A 352       1.250   3.950  -3.420  1.00 18.70           C',
+  'ATOM     33  CB  LEU A 352       0.750   2.620  -2.860  1.00 18.90           C',
+  'ATOM     34  CG  LEU A 352       1.420   2.120  -1.580  1.00 19.20           C',
+  'ATOM     35  CD1 LEU A 352       0.880   0.750  -1.220  1.00 19.50           C',
+  'ATOM     36  CA  TRP A 387       4.620   0.420   2.950  1.00 18.40           C',
+  'ATOM     37  CB  TRP A 387       3.380   1.180   2.520  1.00 18.60           C',
+  'ATOM     38  CG  TRP A 387       2.520   0.520   1.510  1.00 18.80           C',
+  'ATOM     39  CD1 TRP A 387       2.780   0.420   0.180  1.00 19.00           C',
+  'ATOM     40  NE1 TRP A 387       1.750  -0.220  -0.450  1.00 19.10           N',
+  'END',
+].join('\n');
+
+// Cropped Protein Kinase ATP Hinge Pocket (Glu91, Leu93 hinge backbone H-bond donor/acceptor,
+// Thr90 gatekeeper sidechain (flexible co-relaxation), Lys43 catalytic salt bridge, Val28/Ala41 hydrophobic roof).
+const KINASE_HINGE_PDB = [
+  'REMARK   Cropped Kinase ATP Hinge Binding Pocket (Gatekeeper Thr90 Co-Relaxation)',
+  'ATOM      1  N   GLU A  91      -3.420  -1.950   0.150  1.00 15.20           N',
+  'ATOM      2  CA  GLU A  91      -2.950  -0.620   0.480  1.00 15.40           C',
+  'ATOM      3  C   GLU A  91      -2.120  -0.050  -0.650  1.00 15.10           C',
+  'ATOM      4  O   GLU A  91      -1.850  -0.750  -1.640  1.00 15.30           O',
+  'ATOM      5  N   TYR A  92      -1.720   1.210  -0.520  1.00 15.50           N',
+  'ATOM      6  CA  TYR A  92      -0.920   1.880  -1.540  1.00 15.80           C',
+  'ATOM      7  C   TYR A  92      -1.650   2.980  -2.280  1.00 15.90           C',
+  'ATOM      8  O   TYR A  92      -2.850   3.180  -2.120  1.00 16.10           O',
+  'ATOM      9  N   LEU A  93      -0.920   3.720  -3.110  1.00 15.70           N',
+  'ATOM     10  H   LEU A  93      -0.020   3.420  -3.380  1.00 15.70           H',
+  'ATOM     11  CA  LEU A  93      -1.450   4.850  -3.850  1.00 16.00           C',
+  'ATOM     12  C   LEU A  93      -0.520   5.320  -4.950  1.00 16.20           C',
+  'ATOM     13  O   LEU A  93       0.580   4.780  -5.120  1.00 16.40           O',
+  'ATOM     14  CA  THR A  90      -2.980  -2.850   2.150  1.00 16.50           C',
+  'ATOM     15  CB  THR A  90      -1.680  -2.280   2.720  1.00 16.80           C',
+  'ATOM     16  OG1 THR A  90      -0.850  -1.720   1.690  1.00 17.10           O',
+  'ATOM     17  CG2 THR A  90      -0.950  -3.350   3.520  1.00 17.40           C',
+  'ATOM     18  CA  LYS A  43       3.550  -1.850   2.450  1.00 17.00           C',
+  'ATOM     19  CB  LYS A  43       2.850  -0.950   1.450  1.00 17.20           C',
+  'ATOM     20  CG  LYS A  43       2.250  -1.720   0.280  1.00 17.50           C',
+  'ATOM     21  CD  LYS A  43       1.520  -0.820  -0.680  1.00 17.80           C',
+  'ATOM     22  CE  LYS A  43       1.120   0.480  -0.020  1.00 18.00           C',
+  'ATOM     23  NZ  LYS A  43       1.920   1.620  -0.520  1.00 18.20           N',
+  'ATOM     24  CA  VAL A  28       1.150   2.420   3.250  1.00 16.90           C',
+  'ATOM     25  CB  VAL A  28       0.650   1.450   2.180  1.00 17.10           C',
+  'ATOM     26  CG1 VAL A  28      -0.250   2.150   1.180  1.00 17.30           C',
+  'ATOM     27  CG2 VAL A  28       1.820   0.820   1.450  1.00 17.40           C',
+  'ATOM     28  CA  ALA A  41       2.820   3.150  -1.950  1.00 16.60           C',
+  'ATOM     29  CB  ALA A  41       1.950   2.050  -1.380  1.00 16.80           C',
+  'END',
+].join('\n');
+
+export const PRESETS = {
+  aspirin: {
+    id: 'aspirin',
+    label: '01 · Aspirin (Acetylsalicylic Acid) — Ester & Carboxyl Conformer Ensemble',
+    deck: `# Aspirin (Acetylsalicylic Acid) · 3 rotatable dihedrals (aryl-carboxyl, aryl-ester, acetyl)
+# Press RELAX for float64 L-BFGS, or ENSEMBLE (4096) for Boltzmann populations at 298.15 K
+CC(=O)Oc1ccccc1C(=O)O`,
+    pocketPdb: '',
+    flexibleResidues: [],
+    solvation: false,
+    defaultScope: 'conv',
+  },
+  ibuprofen: {
+    id: 'ibuprofen',
+    label: '02 · Ibuprofen ((S)-Enantiomer) — Chiral Propionic Acid Relaxation',
+    deck: `# (S)-(+)-Ibuprofen · Tetrahedral stereocenter [C@@H] preserved by chiral volume embedding
+CC(C)Cc1ccc([C@@H](C)C(=O)O)cc1`,
+    pocketPdb: '',
+    flexibleResidues: [],
+    solvation: false,
+    defaultScope: 'conv',
+  },
+  caffeine: {
+    id: 'caffeine',
+    label: '03 · Caffeine — Planar Purine & Methyl Barrier Scan',
+    deck: `# Caffeine (1,3,7-Trimethylxanthine) · Fused aromatic bicyclic purine + Wilson OOP planarity
+Cn1cnc2c1c(=O)n(C)c(=O)n2C`,
+    pocketPdb: '',
+    flexibleResidues: [],
+    solvation: false,
+    defaultScope: 'torsion',
+  },
+  paracetamol: {
+    id: 'paracetamol',
+    label: '04 · Paracetamol (Acetaminophen) — Amide Planarity & Solvation',
+    deck: `# Paracetamol (Acetaminophen) · Conjugated sp2 amide C-N resonance barrier + GB aqueous solvation
+CC(=O)Nc1ccc(O)cc1`,
+    pocketPdb: '',
+    flexibleResidues: [],
+    solvation: true,
+    defaultScope: 'conv',
+  },
+  biphenyl_butane: {
+    id: 'biphenyl_butane',
+    label: '05 · Butane & Biphenyl — Classical 360° Dihedral Torsion Profiles',
+    deck: `# n-Butane (anti / gauche / syn barriers) — replace with c1ccc(-c2ccccc2)cc1 to scan Biphenyl ortho clash!
+CCCC`,
+    pocketPdb: '',
+    flexibleResidues: [],
+    solvation: false,
+    defaultScope: 'torsion',
+  },
+  alanine_dipeptide: {
+    id: 'alanine_dipeptide',
+    label: '06 · Alanine Dipeptide — Ramachandran Backbone Conformational Landscape',
+    deck: `# Blocked L-Alanine Dipeptide (Ace-Ala-NMe) · Canonical phi/psi backbone torsional benchmark
+CC(=O)N[C@@H](C)C(=O)NC`,
+    pocketPdb: '',
+    flexibleResidues: [],
+    solvation: true,
+    defaultScope: 'ensemble',
+  },
+  cyclohexane: {
+    id: 'cyclohexane',
+    label: '07 · Cyclohexane Chair ↔ Twist-Boat — Ring Strain & Thermal NVT Dynamics',
+    deck: `# Cyclohexane · Chair minimum (~0 kcal/mol angle/torsion strain) vs Twist-Boat (~5.5 kcal/mol)
+# Click DYNAMICS to watch BAOAB Langevin NVT thermal fluctuations at 300 K!
+C1CCCCC1`,
+    pocketPdb: '',
+    flexibleResidues: [],
+    solvation: false,
+    defaultScope: 'conv',
+  },
+  sulfanilamide: {
+    id: 'sulfanilamide',
+    label: '08 · Sulfanilamide — Sulfonamide Geometry & Electrostatic Dipole',
+    deck: `# Sulfanilamide · Hypervalent tetrahedral S(VI) sulfonamide + Gasteiger-Marsili PEOE charge dipole
+Nc1ccc(S(=O)(=O)N)cc1`,
+    pocketPdb: '',
+    flexibleResidues: [],
+    solvation: true,
+    defaultScope: 'conv',
+  },
+  cox_salicylate: {
+    id: 'cox_salicylate',
+    label: '09 · Salicylate in COX-Active-Site Pocket — Ligand-Pocket Grid & Strain Attribution',
+    deck: `# Salicylate Anion inside Cyclooxygenase (COX) Active-Site Pocket (0.25 A Trilinear Grid)
+# Inspect POCKET ATTRIBUTION tab for Arg120 salt bridge, Tyr355 H-bond, and internal strain >= 0!
+O=C([O-])c1ccccc1O`,
+    pocketPdb: COX_POCKET_PDB,
+    flexibleResidues: ['SER530'],
+    solvation: false,
+    defaultScope: 'conv',
+  },
+  kinase_hinge: {
+    id: 'kinase_hinge',
+    label: '10 · Kinase Hinge Inhibitor Fragment in ATP Pocket — H-Bond & Flexible Sidechain Co-Relaxation',
+    deck: `# 4-Anilinoquinazoline-like Aminopyrimidine Hinge Fragment in Kinase ATP Pocket
+# Co-relaxes gatekeeper Thr90 sidechain jointly with ligand coordinates!
+Nc1ncnc2ccccc12`,
+    pocketPdb: KINASE_HINGE_PDB,
+    flexibleResidues: ['THR90', 'LYS43'],
+    solvation: false,
+    defaultScope: 'conv',
+  },
+};
