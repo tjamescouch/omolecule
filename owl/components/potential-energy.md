@@ -1,24 +1,24 @@
 # potential-energy
 
-scalar molecular potential energy functional written once so every cartesian atomic force and hessian-vector product is derived symbolically rather than hand-coded.
+scalar molecular potential energy functional written once so every cartesian atomic force is derived symbolically rather than hand-coded.
 
 ## state
 
-- covalent topology tables: bond pairs `(i, j)` with equilibrium lengths `r0` and spring constants `kb`, angle triples `(i, j, k)` with `theta0` and `ka`, fourier torsion quadruples `(i, j, k, l)` with periodicities `n`, phases `gamma`, and barrier heights `Vn`, and out-of-plane improper quadruples
-- nonbonded atom parameters: partial charges `q_i`, lennard-jones well depths `eps_i` and radii `sigma_i`, generalized-born or distance-dependent dielectric screening radii, and `1-2` / `1-3` exclusion plus `1-4` scaling masks
+- covalent topology tables: bond pairs with equilibrium lengths, spring constants, and cubic anharmonicity; angle triples with equilibrium angles, bending constants, and stretch-bend couplings; fourier torsion quadruples with periodicities, phases, and barrier heights; and out-of-plane improper inversion quadruples
+- nonbonded atom parameters: partial charges, van der waals radii and well depths (buffered 14-7 for `MMFF94` and Lennard-Jones 12-6 for `UFF`), Generalized-Born effective solvation radii, and `1-2` / `1-3` exclusion plus `1-4` scaling masks
 
 ## capabilities
 
-- evaluate harmonic bond-stretch, harmonic or cosine angle-bend, multi-term periodic proper torsion, and out-of-plane improper inversion energies from 3d cartesian coordinates `X: [N, 3]`
-- evaluate pairwise `1-4` scaled and nonbonded lennard-jones 12-6 dispersion-repulsion and damped coulomb electrostatic energies
-- evaluate implicit continuum solvation energy for aqueous vs vacuum conformer ranking
-- derive exact 3d cartesian forces `F = -grad_X E(X)` and stress/virial sensitivities symbolically without hand-authored derivative code [partial: exact 3d cartesian forces derived symbolically via sel2metal; periodic cell stress/virial tensor deferred]
+- evaluate cubic or harmonic bond-stretch, cubic or fourier-cosine angle-bend, stretch-bend coupling, multi-term periodic proper torsion, and out-of-plane improper inversion energies from 3d cartesian coordinates
+- evaluate pairwise `1-4` scaled and nonbonded buffered 14-7 (`MMFF94`) or Lennard-Jones 12-6 (`UFF`) dispersion-repulsion and buffered Coulomb electrostatic energies
+- evaluate Still Generalized-Born implicit continuum solvation energy for aqueous versus vacuum conformer ranking
+- derive exact 3d cartesian forces as the negative symbolic gradient of total scalar energy without hand-authored derivative code [partial: exact 3d cartesian forces are derived symbolically; periodic unit-cell stress and virial tensors are not implemented]
 
 ## interfaces
 
 exposes:
-- scalar total energy, per-term energy breakdown (`bond`, `angle`, `torsion`, `improper`, `vdw`, `electrostatic`, `solvation`), per-atom strain energy, and exact cartesian force vectors `F: [N, 3]`
-- batched gpu energy-and-gradient kernels evaluating `M` conformers or ligand poses simultaneously
+- scalar total energy, per-term energy breakdown (`bond`, `angle`, `torsion`, `improper`, `vdw`, `electrostatic`, `solvation`), per-atom strain energy, and exact 3d cartesian force vectors
+- batched gpu energy-and-gradient kernels evaluating up to `4,096` conformers or ligand poses simultaneously within the universal 6-storage-buffer layout
 
 depends on:
 - [structure-codec](structure-codec.md) for atom types, covalent bond graph, exclusion masks, and partial charges
