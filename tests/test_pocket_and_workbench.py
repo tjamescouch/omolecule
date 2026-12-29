@@ -387,3 +387,202 @@ def test_workbench_viewer_modules_presets_and_aria_2d_dom_tree() -> None:
         assert s["hoverAtomOk"] is True
         assert s["selectAtomOk"] is True
         assert s["liveAnnounced"] is True
+
+
+def test_webgpu_conformer_ensemble_default_8_storage_limit_and_parity() -> None:
+    """Headless Chrome WebGPU conformer ensemble uses <= 8 storage buffers (6 total), 0 validation warnings, and matches physics."""
+    chrome_bin = shutil.which("google-chrome") or shutil.which("chromium")
+    mac_chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    if not chrome_bin and pathlib.Path(mac_chrome).exists():
+        chrome_bin = mac_chrome
+    if not chrome_bin:
+        pytest.skip("Chrome binary not available for headless WebGPU verification")
+
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+
+    runner = r"""
+    import http from 'node:http';
+    import {spawn} from 'node:child_process';
+    import {existsSync, mkdtempSync, readFileSync, rmSync, statSync} from 'node:fs';
+    import {tmpdir} from 'node:os';
+    import {extname, join, resolve} from 'node:path';
+
+    const ROOT = process.env.OMOL_ROOT;
+    const CHROME = process.env.OMOL_CHROME;
+
+    const MIME = {
+      '.html': 'text/html; charset=utf-8',
+      '.mjs': 'text/javascript; charset=utf-8',
+      '.js': 'text/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.svg': 'image/svg+xml',
+    };
+
+    const HARNESS_HTML = `<!doctype html><meta charset="utf-8"><script type="module">
+    import {UFF_TYPES, parsePocketPDB, parseSMILES, parseStructure} from '/viewer/codec.mjs';
+    import {attachPocketVdwCache, buildPocketGrid, minimizeGeometry} from '/viewer/molecule.mjs';
+    import {openGpuDevice, runConformerEnsemble} from '/viewer/gpu_ensemble.mjs';
+    import {PRESETS} from '/viewer/presets.mjs';
+
+    const warnings = [];
+    const origWarn = console.warn.bind(console);
+    console.warn = (...a) => { warnings.push(a.map(String).join(' ')); origWarn(...a); };
+
+    async function main() {
+      try {
+        const device = await openGpuDevice();
+        if (!device) {
+          await fetch('/report', {method: 'POST', body: JSON.stringify({available: false})});
+          return;
+        }
+        const uncaptured = [];
+        device.addEventListener('uncapturederror', e => uncaptured.push(String(e.error?.message || e.error)));
+        device.pushErrorScope('validation');
+
+        // 1. Torsion conformer ensemble on n-butane + solvation (tests bonds, angles, torsions, pairs, Still GB atom_par)
+        const butane = parseSMILES('CCCC');
+        const bMin = minimizeGeometry(butane, butane.coords, {solvation: true});
+        const gpuButane = await runConformerEnsemble(butane, bMin.coords, {
+          nTrials: 64,
+          gpuSteps: 140,
+          solvation: true,
+        });
+        const cpuButane = await runConformerEnsemble(butane, bMin.coords, {
+          nTrials: 64,
+          cpuFallbackTrials: 64,
+          solvation: true,
+          forceCpu: true,
+        });
+
+        // 2. Ligand-pocket pose ensemble + improper out-of-plane terms on COX salicylate preset
+        const p = PRESETS.cox_salicylate;
+        const sal = parseStructure(p.deck);
+        attachPocketVdwCache(sal, UFF_TYPES);
+        const pg = buildPocketGrid(parsePocketPDB(p.pocketPdb), {spacing: 0.25, flexibleResidues: []});
+        const centered = new Float64Array(sal.coords);
+        let lx = 0, ly = 0, lz = 0;
+        for (let i = 0; i < sal.nAtoms; i++) { lx += centered[3*i]; ly += centered[3*i+1]; lz += centered[3*i+2]; }
+        lx /= sal.nAtoms; ly /= sal.nAtoms; lz /= sal.nAtoms;
+        for (let i = 0; i < sal.nAtoms; i++) {
+          centered[3*i] += pg.cx - lx; centered[3*i+1] += pg.cy - ly; centered[3*i+2] += pg.cz - lz;
+        }
+        const gpuPocket = await runConformerEnsemble(sal, centered, {
+          nTrials: 48,
+          gpuSteps: 120,
+          pocketGrid: pg,
+        });
+
+        const valErr = await device.popErrorScope();
+        await fetch('/report', {
+          method: 'POST',
+          body: JSON.stringify({
+            available: true,
+            maxStorageLimit: device.limits.maxStorageBuffersPerShaderStage,
+            validationError: valErr ? valErr.message : null,
+            uncaptured,
+            warnings,
+            butaneBackend: gpuButane.backend,
+            butaneUniqueGpu: gpuButane.conformers.length,
+            butaneUniqueCpu: cpuButane.conformers.length,
+            butaneMinDiff: Math.abs(gpuButane.globalMinEnergy - cpuButane.globalMinEnergy),
+            pocketBackend: gpuPocket.backend,
+            pocketUnique: gpuPocket.conformers.length,
+            pocketMinE: gpuPocket.globalMinEnergy,
+          }),
+        });
+      } catch (err) {
+        await fetch('/report', {
+          method: 'POST',
+          body: JSON.stringify({available: true, fatal: String(err?.stack || err), warnings}),
+        });
+      }
+    }
+    main();
+    <\/script>`;
+
+    let resolveReport;
+    const reportPromise = new Promise(r => { resolveReport = r; });
+
+    const server = http.createServer((req, res) => {
+      const urlPath = (req.url || '/').split('?')[0];
+      if (req.method === 'POST' && urlPath === '/report') {
+        const chunks = [];
+        req.on('data', c => chunks.push(c));
+        req.on('end', () => {
+          res.writeHead(204);
+          res.end();
+          resolveReport(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        });
+        return;
+      }
+      if (urlPath === '/__gpu_harness.html') {
+        res.writeHead(200, {'Content-Type': 'text/html; charset=utf-8'});
+        res.end(HARNESS_HTML);
+        return;
+      }
+      const filePath = resolve(ROOT, urlPath.replace(/^\/+/, ''));
+      if (!filePath.startsWith(ROOT) || !existsSync(filePath) || statSync(filePath).isDirectory()) {
+        res.writeHead(404);
+        res.end('Not found');
+        return;
+      }
+      res.writeHead(200, {'Content-Type': MIME[extname(filePath)] || 'application/octet-stream'});
+      res.end(readFileSync(filePath));
+    });
+
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    const port = server.address().port;
+    const userDir = mkdtempSync(join(tmpdir(), 'omol-gpu-'));
+    const proc = spawn(CHROME, [
+      '--headless=new',
+      '--no-sandbox',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--enable-unsafe-webgpu',
+      `--user-data-dir=${userDir}`,
+      `http://127.0.0.1:${port}/__gpu_harness.html`,
+    ], {stdio: 'ignore'});
+
+    try {
+      const out = await Promise.race([
+        reportPromise,
+        new Promise((_, rej) => setTimeout(() => rej(new Error('WebGPU Chrome harness timeout')), 30000)),
+      ]);
+      console.log(JSON.stringify(out));
+    } finally {
+      proc.kill('SIGTERM');
+      await new Promise(r => proc.once('exit', r));
+      server.close();
+      try { rmSync(userDir, {recursive: true, force: true}); } catch {}
+    }
+    """
+
+    # Also statically verify shader declares <= 8 storage bindings so strict default WebGPU limits always pass
+    gpu_src = (HERE / "viewer" / "gpu_ensemble.mjs").read_text()
+    n_storage_bindings = gpu_src.count("var<storage")
+    assert n_storage_bindings <= 8, f"Expected <= 8 storage buffers for universal WebGPU compatibility, found {n_storage_bindings}"
+
+    import os
+    env = {**os.environ, "OMOL_ROOT": str(HERE), "OMOL_CHROME": chrome_bin}
+    out = json.loads(
+        subprocess.check_output(
+            [node_bin, "--input-type=module", "-e", runner],
+            env=env,
+            text=True,
+        )
+    )
+    if not out.get("available"):
+        pytest.skip("No WebGPU adapter available in headless Chrome on this host")
+
+    assert "fatal" not in out, f"WebGPU harness fatal error: {out}"
+    assert out["validationError"] is None, f"WebGPU validation error: {out['validationError']}"
+    assert out["uncaptured"] == [], f"Uncaptured WebGPU errors: {out['uncaptured']}"
+    assert out["warnings"] == [], f"Unexpected fallback warnings: {out['warnings']}"
+    assert out["butaneBackend"] == "WebGPU WGSL (f32 -> f64 certified)"
+    assert out["pocketBackend"] == "WebGPU WGSL (f32 -> f64 certified)"
+    assert out["butaneUniqueGpu"] >= 2
+    assert out["butaneMinDiff"] < 1e-3, f"WebGPU vs CPU float64 global minimum mismatch: {out['butaneMinDiff']}"
+    assert out["pocketUnique"] >= 1
+    assert np.isfinite(out["pocketMinE"])
+

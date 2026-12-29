@@ -20,7 +20,9 @@ export async function openGpuDevice() {
     try {
       const nav = typeof navigator !== 'undefined' ? navigator : null;
       if (!nav?.gpu) return null;
-      const adapter = await nav.gpu.requestAdapter({powerPreference: 'high-performance'});
+      const adapter =
+        (await nav.gpu.requestAdapter({powerPreference: 'high-performance'})) ??
+        (await nav.gpu.requestAdapter());
       if (!adapter) return null;
       return await adapter.requestDevice();
     } catch {
@@ -46,8 +48,16 @@ struct Meta {
   grid_nx: u32,
   grid_ny: u32,
   grid_nz: u32,
+  off_angles_idx: u32,
+  off_tors_idx: u32,
+  off_oops_idx: u32,
+  off_pairs_idx: u32,
+  off_angles_par: u32,
+  off_tors_par: u32,
+  off_oops_par: u32,
+  off_pairs_par: u32,
+  off_atom_par: u32,
   pad0: u32,
-  pad1: u32,
 };
 
 struct GridBox {
@@ -61,28 +71,19 @@ struct GridBox {
   cz: f32,
 };
 
-@group(0) @binding(0) var<uniform> meta: Meta;
+@group(0) @binding(0) var<uniform> cfg: Meta;
 @group(0) @binding(1) var<uniform> gbox: GridBox;
-@group(0) @binding(2) var<storage, read> bonds_idx: array<u32>;      // 2 * n_bonds: [i, j]
-@group(0) @binding(3) var<storage, read> bonds_par: array<f32>;      // 4 * n_bonds: [kb, r0, cs, 0]
-@group(0) @binding(4) var<storage, read> angles_idx: array<u32>;     // 4 * n_angles: [i, j, k, is_uff]
-@group(0) @binding(5) var<storage, read> angles_par: array<f32>;     // 9 * n_angles
-@group(0) @binding(6) var<storage, read> tors_idx: array<u32>;       // 4 * n_torsions: [i, j, k, l]
-@group(0) @binding(7) var<storage, read> tors_par: array<f32>;       // 4 * n_torsions: [v1, v2, v3, v6]
-@group(0) @binding(8) var<storage, read> oops_idx: array<u32>;       // 4 * n_oops: [i, j, k, l]
-@group(0) @binding(9) var<storage, read> oops_par: array<f32>;       // n_oops: [koop]
-@group(0) @binding(10) var<storage, read> pairs_idx: array<u32>;     // 2 * n_pairs: [i, k]
-@group(0) @binding(11) var<storage, read> pairs_par: array<f32>;     // 6 * n_pairs: [r_star, eps, mode, q_prod, scale14, delta]
-@group(0) @binding(12) var<storage, read> atom_par: array<f32>;      // 4 * n_atoms: [q, born_r, w_att, w_rep]
-@group(0) @binding(13) var<storage, read> grid_buf: array<f32>;      // 3 * n_vox: [ele..., att..., rep...]
-@group(0) @binding(14) var<storage, read_write> coords: array<f32>;  // n_trials * n_atoms * 3
-@group(0) @binding(15) var<storage, read_write> vel_f: array<f32>;   // 2 * n_trials * n_atoms * 3 (velocities + forces scratch)
-@group(0) @binding(16) var<storage, read_write> out_e: array<f32>;   // 2 * n_trials: [energy, max_force]
+@group(0) @binding(2) var<storage, read> topo_idx: array<u32>;        // packed [bonds_idx, angles_idx, tors_idx, oops_idx, pairs_idx]
+@group(0) @binding(3) var<storage, read> topo_par: array<f32>;        // packed [bonds_par, angles_par, tors_par, oops_par, pairs_par, atom_par]
+@group(0) @binding(4) var<storage, read> grid_buf: array<f32>;        // 3 * n_vox: [ele..., att..., rep...]
+@group(0) @binding(5) var<storage, read_write> coords: array<f32>;    // n_trials * n_atoms * 3
+@group(0) @binding(6) var<storage, read_write> vel_f: array<f32>;     // 2 * n_trials * n_atoms * 3 (velocities + forces scratch)
+@group(0) @binding(7) var<storage, read_write> out_e: array<f32>;     // 2 * n_trials: [energy, max_force]
 
 fn sample_grid_chan(chan_offset: u32, x: f32, y: f32, z: f32) -> array<f32, 4> {
-  let nx = i32(meta.grid_nx);
-  let ny = i32(meta.grid_ny);
-  let nz = i32(meta.grid_nz);
+  let nx = i32(cfg.grid_nx);
+  let ny = i32(cfg.grid_ny);
+  let nz = i32(cfg.grid_nz);
   let ix = clamp(i32(floor((x - gbox.ox) * gbox.inv_h)), 0, nx - 2);
   let iy = clamp(i32(floor((y - gbox.oy) * gbox.inv_h)), 0, ny - 2);
   let iz = clamp(i32(floor((z - gbox.oz) * gbox.inv_h)), 0, nz - 2);
@@ -102,9 +103,9 @@ fn sample_grid_chan(chan_offset: u32, x: f32, y: f32, z: f32) -> array<f32, 4> {
 }
 
 fn eval_trial(m: u32, soft_r: f32) -> f32 {
-  let n = meta.n_atoms;
+  let n = cfg.n_atoms;
   let c_off = m * n * 3u;
-  let f_off = (meta.n_trials + m) * n * 3u;
+  let f_off = (cfg.n_trials + m) * n * 3u;
 
   for (var a: u32 = 0u; a < n * 3u; a = a + 1u) {
     vel_f[f_off + a] = 0.0;
@@ -112,45 +113,48 @@ fn eval_trial(m: u32, soft_r: f32) -> f32 {
 
   var e_tot: f32 = 0.0;
 
-  for (var b: u32 = 0u; b < meta.n_bonds; b = b + 1u) {
-    let i3 = c_off + 3u * bonds_idx[2u * b];
-    let j3 = c_off + 3u * bonds_idx[2u * b + 1u];
-    let fi = f_off + 3u * bonds_idx[2u * b];
-    let fj = f_off + 3u * bonds_idx[2u * b + 1u];
+  for (var b: u32 = 0u; b < cfg.n_bonds; b = b + 1u) {
+    let bi = topo_idx[2u * b];
+    let bj = topo_idx[2u * b + 1u];
+    let i3 = c_off + 3u * bi;
+    let j3 = c_off + 3u * bj;
+    let fi = f_off + 3u * bi;
+    let fj = f_off + 3u * bj;
     let p4 = 4u * b;
-    let r = bond_eg(coords[i3], coords[i3 + 1u], coords[i3 + 2u], coords[j3], coords[j3 + 1u], coords[j3 + 2u], bonds_par[p4], bonds_par[p4 + 1u], bonds_par[p4 + 2u]);
+    let r = bond_eg(coords[i3], coords[i3 + 1u], coords[i3 + 2u], coords[j3], coords[j3 + 1u], coords[j3 + 2u], topo_par[p4], topo_par[p4 + 1u], topo_par[p4 + 2u]);
     e_tot = e_tot + r[0];
     vel_f[fi] -= r[1]; vel_f[fi + 1u] -= r[2]; vel_f[fi + 2u] -= r[3];
     vel_f[fj] += r[1]; vel_f[fj + 1u] += r[2]; vel_f[fj + 2u] += r[3];
   }
 
-  for (var ag: u32 = 0u; ag < meta.n_angles; ag = ag + 1u) {
-    let i_idx = angles_idx[4u * ag];
-    let j_idx = angles_idx[4u * ag + 1u];
-    let k_idx = angles_idx[4u * ag + 2u];
-    let is_uff = angles_idx[4u * ag + 3u];
+  for (var ag: u32 = 0u; ag < cfg.n_angles; ag = ag + 1u) {
+    let ai_base = cfg.off_angles_idx + 4u * ag;
+    let i_idx = topo_idx[ai_base];
+    let j_idx = topo_idx[ai_base + 1u];
+    let k_idx = topo_idx[ai_base + 2u];
+    let is_uff = topo_idx[ai_base + 3u];
     let i3 = c_off + 3u * i_idx;
     let j3 = c_off + 3u * j_idx;
     let k3 = c_off + 3u * k_idx;
     let fi = f_off + 3u * i_idx;
     let fj = f_off + 3u * j_idx;
     let fk = f_off + 3u * k_idx;
-    let p9 = 9u * ag;
+    let p9 = cfg.off_angles_par + 9u * ag;
     var r: array<f32, 10>;
     if (is_uff == 1u) {
       r = uff_angle_eg(
         coords[i3], coords[i3 + 1u], coords[i3 + 2u],
         coords[j3], coords[j3 + 1u], coords[j3 + 2u],
         coords[k3], coords[k3 + 1u], coords[k3 + 2u],
-        angles_par[p9], angles_par[p9 + 1u], angles_par[p9 + 2u], angles_par[p9 + 3u], angles_par[p9 + 4u], angles_par[p9 + 5u]
+        topo_par[p9], topo_par[p9 + 1u], topo_par[p9 + 2u], topo_par[p9 + 3u], topo_par[p9 + 4u], topo_par[p9 + 5u]
       );
     } else {
       r = angle_eg(
         coords[i3], coords[i3 + 1u], coords[i3 + 2u],
         coords[j3], coords[j3 + 1u], coords[j3 + 2u],
         coords[k3], coords[k3 + 1u], coords[k3 + 2u],
-        angles_par[p9], angles_par[p9 + 1u], angles_par[p9 + 2u], angles_par[p9 + 3u],
-        angles_par[p9 + 4u], angles_par[p9 + 5u], angles_par[p9 + 6u], angles_par[p9 + 7u], angles_par[p9 + 8u]
+        topo_par[p9], topo_par[p9 + 1u], topo_par[p9 + 2u], topo_par[p9 + 3u],
+        topo_par[p9 + 4u], topo_par[p9 + 5u], topo_par[p9 + 6u], topo_par[p9 + 7u], topo_par[p9 + 8u]
       );
     }
     e_tot = e_tot + r[0];
@@ -159,11 +163,12 @@ fn eval_trial(m: u32, soft_r: f32) -> f32 {
     vel_f[fk] -= r[7]; vel_f[fk + 1u] -= r[8]; vel_f[fk + 2u] -= r[9];
   }
 
-  for (var t: u32 = 0u; t < meta.n_torsions; t = t + 1u) {
-    let i_idx = tors_idx[4u * t];
-    let j_idx = tors_idx[4u * t + 1u];
-    let k_idx = tors_idx[4u * t + 2u];
-    let l_idx = tors_idx[4u * t + 3u];
+  for (var t: u32 = 0u; t < cfg.n_torsions; t = t + 1u) {
+    let ti_base = cfg.off_tors_idx + 4u * t;
+    let i_idx = topo_idx[ti_base];
+    let j_idx = topo_idx[ti_base + 1u];
+    let k_idx = topo_idx[ti_base + 2u];
+    let l_idx = topo_idx[ti_base + 3u];
     let i3 = c_off + 3u * i_idx;
     let j3 = c_off + 3u * j_idx;
     let k3 = c_off + 3u * k_idx;
@@ -172,13 +177,13 @@ fn eval_trial(m: u32, soft_r: f32) -> f32 {
     let fj = f_off + 3u * j_idx;
     let fk = f_off + 3u * k_idx;
     let fl = f_off + 3u * l_idx;
-    let p4 = 4u * t;
+    let p4 = cfg.off_tors_par + 4u * t;
     let r = torsion_eg(
       coords[i3], coords[i3 + 1u], coords[i3 + 2u],
       coords[j3], coords[j3 + 1u], coords[j3 + 2u],
       coords[k3], coords[k3 + 1u], coords[k3 + 2u],
       coords[l3], coords[l3 + 1u], coords[l3 + 2u],
-      tors_par[p4], tors_par[p4 + 1u], tors_par[p4 + 2u], tors_par[p4 + 3u]
+      topo_par[p4], topo_par[p4 + 1u], topo_par[p4 + 2u], topo_par[p4 + 3u]
     );
     e_tot = e_tot + r[0];
     vel_f[fi] -= r[1];  vel_f[fi + 1u] -= r[2];  vel_f[fi + 2u] -= r[3];
@@ -187,11 +192,12 @@ fn eval_trial(m: u32, soft_r: f32) -> f32 {
     vel_f[fl] -= r[10]; vel_f[fl + 1u] -= r[11]; vel_f[fl + 2u] -= r[12];
   }
 
-  for (var o: u32 = 0u; o < meta.n_oops; o = o + 1u) {
-    let i_idx = oops_idx[4u * o];
-    let j_idx = oops_idx[4u * o + 1u];
-    let k_idx = oops_idx[4u * o + 2u];
-    let l_idx = oops_idx[4u * o + 3u];
+  for (var o: u32 = 0u; o < cfg.n_oops; o = o + 1u) {
+    let oi_base = cfg.off_oops_idx + 4u * o;
+    let i_idx = topo_idx[oi_base];
+    let j_idx = topo_idx[oi_base + 1u];
+    let k_idx = topo_idx[oi_base + 2u];
+    let l_idx = topo_idx[oi_base + 3u];
     let i3 = c_off + 3u * i_idx;
     let j3 = c_off + 3u * j_idx;
     let k3 = c_off + 3u * k_idx;
@@ -205,7 +211,7 @@ fn eval_trial(m: u32, soft_r: f32) -> f32 {
       coords[j3], coords[j3 + 1u], coords[j3 + 2u],
       coords[k3], coords[k3 + 1u], coords[k3 + 2u],
       coords[l3], coords[l3 + 1u], coords[l3 + 2u],
-      oops_par[o]
+      topo_par[cfg.off_oops_par + o]
     );
     e_tot = e_tot + r[0];
     vel_f[fi] -= r[1];  vel_f[fi + 1u] -= r[2];  vel_f[fi + 2u] -= r[3];
@@ -214,29 +220,30 @@ fn eval_trial(m: u32, soft_r: f32) -> f32 {
     vel_f[fl] -= r[10]; vel_f[fl + 1u] -= r[11]; vel_f[fl + 2u] -= r[12];
   }
 
-  for (var p: u32 = 0u; p < meta.n_pairs; p = p + 1u) {
-    let i_idx = pairs_idx[2u * p];
-    let k_idx = pairs_idx[2u * p + 1u];
+  for (var p: u32 = 0u; p < cfg.n_pairs; p = p + 1u) {
+    let pi_base = cfg.off_pairs_idx + 2u * p;
+    let i_idx = topo_idx[pi_base];
+    let k_idx = topo_idx[pi_base + 1u];
     let i3 = c_off + 3u * i_idx;
     let k3 = c_off + 3u * k_idx;
     let fi = f_off + 3u * i_idx;
     let fk = f_off + 3u * k_idx;
-    let p6 = 6u * p;
+    let p6 = cfg.off_pairs_par + 6u * p;
     let rv = vdw_eg(
       coords[i3], coords[i3 + 1u], coords[i3 + 2u],
       coords[k3], coords[k3 + 1u], coords[k3 + 2u],
-      pairs_par[p6], pairs_par[p6 + 1u], pairs_par[p6 + 2u], soft_r
+      topo_par[p6], topo_par[p6 + 1u], topo_par[p6 + 2u], soft_r
     );
     e_tot = e_tot + rv[0];
     vel_f[fi] -= rv[1]; vel_f[fi + 1u] -= rv[2]; vel_f[fi + 2u] -= rv[3];
     vel_f[fk] += rv[1]; vel_f[fk + 1u] += rv[2]; vel_f[fk + 2u] += rv[3];
 
-    let qp = pairs_par[p6 + 3u];
+    let qp = topo_par[p6 + 3u];
     if (abs(qp) > 1e-12) {
       let re = ele_eg(
         coords[i3], coords[i3 + 1u], coords[i3 + 2u],
         coords[k3], coords[k3 + 1u], coords[k3 + 2u],
-        qp, pairs_par[p6 + 4u], 1.0, pairs_par[p6 + 5u], soft_r
+        qp, topo_par[p6 + 4u], 1.0, topo_par[p6 + 5u], soft_r
       );
       e_tot = e_tot + re[0];
       vel_f[fi] -= re[1]; vel_f[fi + 1u] -= re[2]; vel_f[fi + 2u] -= re[3];
@@ -244,22 +251,23 @@ fn eval_trial(m: u32, soft_r: f32) -> f32 {
     }
   }
 
-  if (meta.use_solv == 1u) {
+  if (cfg.use_solv == 1u) {
     let pre_self: f32 = -0.49363057;
     let pre_pair: f32 = -0.98726115;
+    let ap_off = cfg.off_atom_par;
     for (var i: u32 = 0u; i < n; i = i + 1u) {
-      let qi = atom_par[4u * i];
-      let ri = atom_par[4u * i + 1u];
+      let qi = topo_par[ap_off + 4u * i];
+      let ri = topo_par[ap_off + 4u * i + 1u];
       if (abs(qi) > 1e-7) {
         let i3 = c_off + 3u * i;
         let rs = gb_pair_eg(coords[i3], coords[i3 + 1u], coords[i3 + 2u], coords[i3], coords[i3 + 1u], coords[i3 + 2u], qi * qi, ri, ri, pre_self);
         e_tot = e_tot + rs[0];
       }
       for (var k: u32 = i + 1u; k < n; k = k + 1u) {
-        let qk = atom_par[4u * k];
+        let qk = topo_par[ap_off + 4u * k];
         let qp = qi * qk;
         if (abs(qp) > 1e-12) {
-          let rk = atom_par[4u * k + 1u];
+          let rk = topo_par[ap_off + 4u * k + 1u];
           let i3 = c_off + 3u * i;
           let k3 = c_off + 3u * k;
           let fi = f_off + 3u * i;
@@ -273,20 +281,21 @@ fn eval_trial(m: u32, soft_r: f32) -> f32 {
     }
   }
 
-  if (meta.use_pocket == 1u) {
-    let nvox = meta.grid_nx * meta.grid_ny * meta.grid_nz;
-    let max_x = gbox.ox + f32(meta.grid_nx - 1u) * gbox.spacing;
-    let max_y = gbox.oy + f32(meta.grid_ny - 1u) * gbox.spacing;
-    let max_z = gbox.oz + f32(meta.grid_nz - 1u) * gbox.spacing;
+  if (cfg.use_pocket == 1u) {
+    let nvox = cfg.grid_nx * cfg.grid_ny * cfg.grid_nz;
+    let max_x = gbox.ox + f32(cfg.grid_nx - 1u) * gbox.spacing;
+    let max_y = gbox.oy + f32(cfg.grid_ny - 1u) * gbox.spacing;
+    let max_z = gbox.oz + f32(cfg.grid_nz - 1u) * gbox.spacing;
+    let ap_off = cfg.off_atom_par;
     for (var i: u32 = 0u; i < n; i = i + 1u) {
       let i3 = c_off + 3u * i;
       let fi = f_off + 3u * i;
       let x = coords[i3];
       let y = coords[i3 + 1u];
       let z = coords[i3 + 2u];
-      let qi = atom_par[4u * i];
-      let w_att = atom_par[4u * i + 2u];
-      let w_rep = atom_par[4u * i + 3u];
+      let qi = topo_par[ap_off + 4u * i];
+      let w_att = topo_par[ap_off + 4u * i + 2u];
+      let w_rep = topo_par[ap_off + 4u * i + 3u];
       if (x >= gbox.ox + gbox.spacing && x <= max_x - gbox.spacing &&
           y >= gbox.oy + gbox.spacing && y <= max_y - gbox.spacing &&
           z >= gbox.oz + gbox.spacing && z <= max_z - gbox.spacing) {
@@ -315,11 +324,11 @@ fn eval_trial(m: u32, soft_r: f32) -> f32 {
 @compute @workgroup_size(64)
 fn relax_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let m = gid.x;
-  if (m >= meta.n_trials) { return; }
-  let n3 = meta.n_atoms * 3u;
+  if (m >= cfg.n_trials) { return; }
+  let n3 = cfg.n_atoms * 3u;
   let c_off = m * n3;
   let v_off = m * n3;
-  let f_off = (meta.n_trials + m) * n3;
+  let f_off = (cfg.n_trials + m) * n3;
 
   for (var k: u32 = 0u; k < n3; k = k + 1u) {
     vel_f[v_off + k] = 0.0;
@@ -330,7 +339,7 @@ fn relax_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let soft_r = 0.55 * (1.0 - f32(c) / 16.0);
     let _e = eval_trial(m, soft_r);
     var fmax: f32 = 0.0;
-    for (var a: u32 = 0u; a < meta.n_atoms; a = a + 1u) {
+    for (var a: u32 = 0u; a < cfg.n_atoms; a = a + 1u) {
       let fx = vel_f[f_off + 3u * a];
       let fy = vel_f[f_off + 3u * a + 1u];
       let fz = vel_f[f_off + 3u * a + 2u];
@@ -349,13 +358,13 @@ fn relax_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var n_pos: u32 = 0u;
   var e_cur = eval_trial(m, 0.0);
 
-  for (var step: u32 = 0u; step < meta.n_steps; step = step + 1u) {
+  for (var step: u32 = 0u; step < cfg.n_steps; step = step + 1u) {
     var p_dot: f32 = 0.0;
     var v_norm2: f32 = 0.0;
     var f_norm2: f32 = 0.0;
     var f_max: f32 = 0.0;
 
-    for (var a: u32 = 0u; a < meta.n_atoms; a = a + 1u) {
+    for (var a: u32 = 0u; a < cfg.n_atoms; a = a + 1u) {
       let fx = vel_f[f_off + 3u * a];
       let fy = vel_f[f_off + 3u * a + 1u];
       let fz = vel_f[f_off + 3u * a + 2u];
@@ -394,7 +403,7 @@ fn relax_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Step-capped semi-implicit Euler update
     var max_dx: f32 = 0.0;
-    for (var a: u32 = 0u; a < meta.n_atoms; a = a + 1u) {
+    for (var a: u32 = 0u; a < cfg.n_atoms; a = a + 1u) {
       let dx = dt * vel_f[v_off + 3u * a];
       let dy = dt * vel_f[v_off + 3u * a + 1u];
       let dz = dt * vel_f[v_off + 3u * a + 2u];
@@ -412,7 +421,7 @@ fn relax_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   var final_fmax: f32 = 0.0;
-  for (var a: u32 = 0u; a < meta.n_atoms; a = a + 1u) {
+  for (var a: u32 = 0u; a < cfg.n_atoms; a = a + 1u) {
     let fx = vel_f[f_off + 3u * a];
     let fy = vel_f[f_off + 3u * a + 1u];
     let fz = vel_f[f_off + 3u * a + 2u];
@@ -432,7 +441,10 @@ async function getEnsemblePipeline(device) {
       layout: 'auto',
       compute: {module, entryPoint: 'relax_main'},
     });
-  })();
+  })().catch(err => {
+    cachedPipelinePromise = null;
+    throw err;
+  });
   return cachedPipelinePromise;
 }
 
@@ -596,7 +608,45 @@ function packTopologyForGpu(topo, pocketGrid) {
     gbox[5] = pocketGrid.cx; gbox[6] = pocketGrid.cy; gbox[7] = pocketGrid.cz;
   }
 
-  return {bondsIdx, bondsPar, anglesIdx, anglesPar, torsIdx, torsPar, oopsIdx, oopsPar, pairsIdx, pairsPar, atomPar, gridBuf, gbox};
+  const offAnglesIdx = bondsIdx.length;
+  const offTorsIdx = offAnglesIdx + anglesIdx.length;
+  const offOopsIdx = offTorsIdx + torsIdx.length;
+  const offPairsIdx = offOopsIdx + oopsIdx.length;
+  const topoIdx = new Uint32Array(offPairsIdx + pairsIdx.length);
+  topoIdx.set(bondsIdx, 0);
+  topoIdx.set(anglesIdx, offAnglesIdx);
+  topoIdx.set(torsIdx, offTorsIdx);
+  topoIdx.set(oopsIdx, offOopsIdx);
+  topoIdx.set(pairsIdx, offPairsIdx);
+
+  const offAnglesPar = bondsPar.length;
+  const offTorsPar = offAnglesPar + anglesPar.length;
+  const offOopsPar = offTorsPar + torsPar.length;
+  const offPairsPar = offOopsPar + oopsPar.length;
+  const offAtomPar = offPairsPar + pairsPar.length;
+  const topoPar = new Float32Array(offAtomPar + atomPar.length);
+  topoPar.set(bondsPar, 0);
+  topoPar.set(anglesPar, offAnglesPar);
+  topoPar.set(torsPar, offTorsPar);
+  topoPar.set(oopsPar, offOopsPar);
+  topoPar.set(pairsPar, offPairsPar);
+  topoPar.set(atomPar, offAtomPar);
+
+  return {
+    topoIdx,
+    topoPar,
+    gridBuf,
+    gbox,
+    offAnglesIdx,
+    offTorsIdx,
+    offOopsIdx,
+    offPairsIdx,
+    offAnglesPar,
+    offTorsPar,
+    offOopsPar,
+    offPairsPar,
+    offAtomPar,
+  };
 }
 
 // Main entry point: runs 4,096 parallel relaxations on WebGPU WGSL when available, or float64 CPU fallback!
@@ -635,7 +685,16 @@ export async function runConformerEnsemble(topo, baseCoords, {
         pocketGrid ? pocketGrid.nx : 2,
         pocketGrid ? pocketGrid.ny : 2,
         pocketGrid ? pocketGrid.nz : 2,
-        0, 0,
+        packed.offAnglesIdx,
+        packed.offTorsIdx,
+        packed.offOopsIdx,
+        packed.offPairsIdx,
+        packed.offAnglesPar,
+        packed.offTorsPar,
+        packed.offOopsPar,
+        packed.offPairsPar,
+        packed.offAtomPar,
+        0,
       ]);
 
       const U = GPUBufferUsage;
@@ -646,24 +705,7 @@ export async function runConformerEnsemble(topo, baseCoords, {
         return buf;
       };
 
-      const bufs = [
-        makeBuf(metaArr, U.UNIFORM),
-        makeBuf(packed.gbox, U.UNIFORM),
-        makeBuf(packed.bondsIdx, U.STORAGE),
-        makeBuf(packed.bondsPar, U.STORAGE),
-        makeBuf(packed.anglesIdx, U.STORAGE),
-        makeBuf(packed.anglesPar, U.STORAGE),
-        makeBuf(packed.torsIdx, U.STORAGE),
-        makeBuf(packed.torsPar, U.STORAGE),
-        makeBuf(packed.oopsIdx, U.STORAGE),
-        makeBuf(packed.oopsPar, U.STORAGE),
-        makeBuf(packed.pairsIdx, U.STORAGE),
-        makeBuf(packed.pairsPar, U.STORAGE),
-        makeBuf(packed.atomPar, U.STORAGE),
-        makeBuf(packed.gridBuf, U.STORAGE),
-        makeBuf(batchCoords, U.STORAGE | U.COPY_SRC),
-      ];
-
+      const coordsBuf = makeBuf(batchCoords, U.STORAGE | U.COPY_SRC);
       const scratchBuf = device.createBuffer({
         size: Math.max(16, 2 * batchCoords.byteLength),
         usage: U.STORAGE,
@@ -672,7 +714,17 @@ export async function runConformerEnsemble(topo, baseCoords, {
         size: Math.max(16, 2 * 4 * nTrials),
         usage: U.STORAGE | U.COPY_SRC,
       });
-      bufs.push(scratchBuf, outEBuf);
+
+      const bufs = [
+        makeBuf(metaArr, U.UNIFORM),
+        makeBuf(packed.gbox, U.UNIFORM),
+        makeBuf(packed.topoIdx, U.STORAGE),
+        makeBuf(packed.topoPar, U.STORAGE),
+        makeBuf(packed.gridBuf, U.STORAGE),
+        coordsBuf,
+        scratchBuf,
+        outEBuf,
+      ];
 
       const bindGroup = device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
@@ -688,7 +740,7 @@ export async function runConformerEnsemble(topo, baseCoords, {
       pass.setBindGroup(0, bindGroup);
       pass.dispatchWorkgroups(Math.ceil(nTrials / 64));
       pass.end();
-      enc.copyBufferToBuffer(bufs[14], 0, readCoordsBuf, 0, batchCoords.byteLength);
+      enc.copyBufferToBuffer(coordsBuf, 0, readCoordsBuf, 0, batchCoords.byteLength);
       enc.copyBufferToBuffer(outEBuf, 0, readEBuf, 0, 2 * 4 * nTrials);
       device.queue.submit([enc.finish()]);
 
