@@ -32,3 +32,18 @@ This repository is specified first in [OWL](https://github.com/tjamescouch/owl):
 ## License
 
 [MIT](LICENSE).
+
+### Third-party attribution
+
+`viewer/mmff94.mjs` and `src/mmff94.py` implement the `MMFF94` atom-typing and
+aromaticity **rules** of T. A. Halgren, *Merck Molecular Force Field. I–V*,
+J. Comput. Chem. **1996**, *17*, 490–641. Their control flow follows the open-source
+reference implementation in [RDKit](https://github.com/rdkit/rdkit)
+(`Code/GraphMol/ForceFieldHelpers/MMFF/AtomTyper.cpp`, `Code/GraphMol/Aromaticity.cpp`,
+`Code/GraphMol/ConjugHybrid.cpp`), used under the RDKit **BSD 3-Clause** licence; the
+required copyright notice and disclaimer are reproduced in both file headers.
+
+No Merck `MMFF94` `*.PAR` numeric parameter table is redistributed here. Those tables
+carry *"Copyright (c) Merck and Co., Inc., 1994, 1995, 1996 — All Rights Reserved"* with
+no redistribution grant, so `MMFF94` **energy** parameters are not embedded; `MMFF94`
+atom typing and formal charges need none of them and run standalone.

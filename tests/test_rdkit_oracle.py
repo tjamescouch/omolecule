@@ -617,3 +617,211 @@ def test_250_molecules_standalone_uff_typing_and_relaxation_python_and_js(chunk_
         check=True,
     )
     assert json.loads(proc.stdout)["okCount"] == 50
+
+
+# ---------------------------------------------------------------------------------
+# Standalone MMFF94 perception: atom-type parity, held SEPARATELY from energy-kernel
+# parity per `owl/behaviors/differential-verification.md` ("test suite separates
+# atom-typing parity from energy-kernel parity on identical typed parameters so typing
+# mismatches never mask force-equation bugs").
+# ---------------------------------------------------------------------------------
+
+def _raw_kekule_graph(mol: Chem.Mol) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Reduce an RDKit molecule to a RAW chemical graph: elements, formal charges and
+    Kekule bond orders only.
+
+    No aromatic flags, no hybridization, no ring membership and no MMFF94 parameters are
+    passed through, so the perception under test must derive rings, aromaticity,
+    hybridization, atom types and formal charges entirely on its own.
+    """
+    Chem.Kekulize(mol, clearAromaticFlags=False)
+    order_of = {
+        Chem.BondType.SINGLE: 1,
+        Chem.BondType.DOUBLE: 2,
+        Chem.BondType.TRIPLE: 3,
+    }
+    atoms = [
+        {"element": a.GetSymbol(), "formalCharge": int(a.GetFormalCharge())}
+        for a in mol.GetAtoms()
+    ]
+    bonds = []
+    for b in mol.GetBonds():
+        order = order_of.get(b.GetBondType())
+        assert order is not None, f"non-Kekule bond type {b.GetBondType()}"
+        bonds.append({"i": b.GetBeginAtomIdx(), "j": b.GetEndAtomIdx(), "kekuleOrder": order})
+    return atoms, bonds
+
+
+@pytest.mark.parametrize("chunk_idx", range(5))
+def test_250_molecules_standalone_mmff94_atom_typing_parity_python_and_js(chunk_idx: int) -> None:
+    """Hold standalone zero-RDKit MMFF94 perception against RDKit across all 250 molecules.
+
+    Asserts, from a raw Kekule graph with NO pre-typed parameters and no aromatic flags:
+    - MMFF94 atom types match `RDKit` MMFF94 EXACTLY (every atom, both Python and browser JS).
+    - MMFF94 formal charges match `RDKit` within `1e-12` e.
+    - Perceived ring membership matches `RDKit`'s symmetrized SSSR exactly.
+    - `src/mmff94.py` and `viewer/mmff94.mjs` agree with each other atom for atom.
+    """
+    import mmff94 as MT
+
+    chunk = CORPUS_250[chunk_idx * 50:(chunk_idx + 1) * 50]
+    assert len(chunk) == 50
+
+    js_inputs = []
+    expectations = []
+
+    for smi in chunk:
+        mol = Chem.AddHs(Chem.MolFromSmiles(smi))
+        mp = AllChem.MMFFGetMoleculeProperties(mol, mmffVariant="MMFF94")
+        assert mp is not None, f"RDKit cannot MMFF94-type {smi}"
+        n = mol.GetNumAtoms()
+        rd_types = [int(mp.GetMMFFAtomType(i)) for i in range(n)]
+        rd_fchg = [float(mp.GetMMFFFormalCharge(i)) for i in range(n)]
+        rd_rings = sorted(tuple(sorted(r)) for r in mol.GetRingInfo().AtomRings())
+
+        atoms, bonds = _raw_kekule_graph(mol)
+
+        # 1. Python standalone perception
+        per = MT.assign_mmff94_types(atoms, bonds)
+        assert per.atom_types == rd_types, (
+            f"{smi} Python MMFF94 atom types differ at "
+            f"{[(i, atoms[i]['element'], e, g) for i, (e, g) in enumerate(zip(rd_types, per.atom_types)) if e != g][:8]}"
+        )
+        assert all(abs(e - g) < 1e-12 for e, g in zip(rd_fchg, per.formal_charges)), (
+            f"{smi} Python MMFF94 formal charges differ at "
+            f"{[(i, e, g) for i, (e, g) in enumerate(zip(rd_fchg, per.formal_charges)) if abs(e - g) >= 1e-12][:8]}"
+        )
+        assert sorted(tuple(sorted(r)) for r in per.rings) == rd_rings, f"{smi} Python ring perception differs"
+        # Every atom carries a symbolic MMFF94 name alongside its numeric type
+        assert all(s and not s.isdigit() for s in per.type_symbols), f"{smi} unnamed MMFF94 atom type"
+
+        # An SDF written from the same molecule exercises the full browser path:
+        # `parseSDF` perceives the graph itself, then `perceiveMMFF94` types it, with
+        # no RDKit-derived aromaticity, hybridization or parameters anywhere in between.
+        rc = AllChem.EmbedMolecule(mol, randomSeed=909)
+        if rc != 0:
+            rc = AllChem.EmbedMolecule(mol, AllChem.ETKDGv3())
+        assert rc == 0, f"RDKit failed to embed {smi}"
+        sdf = Chem.MolToMolBlock(mol) + "\n$$$$\n"
+
+        # Same full path in the Python engine: its own SDF parser, then its own typer.
+        py_topo = OM.parse_sdf(sdf)
+        py_per = OM.perceive_mmff94(py_topo)
+        assert py_per.atom_types == rd_types, (
+            f"{smi} Python MMFF94 atom types via parse_sdf differ at "
+            f"{[(i, e, g) for i, (e, g) in enumerate(zip(rd_types, py_per.atom_types)) if e != g][:8]}"
+        )
+        assert all(a["mmffTypeSymbol"] for a in py_topo.atoms)
+
+        js_inputs.append({"smiles": smi, "atoms": atoms, "bonds": bonds, "sdf": sdf})
+        expectations.append({"types": rd_types, "fchg": rd_fchg, "rings": [list(r) for r in rd_rings]})
+
+    # 2. Browser ES module standalone perception across all 50 molecules at once
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    mmff_url = (HERE / "viewer" / "mmff94.mjs").as_uri()
+    codec_url = (HERE / "viewer" / "codec.mjs").as_uri()
+    script = f"""
+    import fs from 'node:fs';
+    import {{assignMMFF94Types}} from {json.dumps(mmff_url)};
+    import {{parseSDF, perceiveMMFF94}} from {json.dumps(codec_url)};
+    const items = JSON.parse(fs.readFileSync(0, 'utf8'));
+    const out = [];
+    let totalMs = 0;
+    for (const it of items) {{
+      const t0 = process.hrtime.bigint();
+      const r = assignMMFF94Types(it.atoms, it.bonds);
+      totalMs += Number(process.hrtime.bigint() - t0) / 1e6;
+      // Full browser path: the codec parses the SDF itself, then types it.
+      const topo = parseSDF(it.sdf);
+      const viaCodec = perceiveMMFF94(topo);
+      out.push({{
+        types: Array.from(r.atomTypes),
+        fchg: Array.from(r.formalCharges),
+        rings: r.rings.map(x => [...x].sort((a, b) => a - b)),
+        codecTypes: Array.from(viaCodec.atomTypes),
+        codecSymbols: topo.atoms.map(a => a.mmffTypeSymbol),
+      }});
+    }}
+    console.log(JSON.stringify({{out, totalMs}}));
+    """
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", script],
+        input=json.dumps(js_inputs),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    js_results = payload["out"]
+    assert len(js_results) == 50
+
+    for idx, (js_r, exp) in enumerate(zip(js_results, expectations)):
+        smi = js_inputs[idx]["smiles"]
+        assert js_r["types"] == exp["types"], (
+            f"JS {smi} MMFF94 atom types differ at "
+            f"{[(i, e, g) for i, (e, g) in enumerate(zip(exp['types'], js_r['types'])) if e != g][:8]}"
+        )
+        assert all(abs(e - g) < 1e-12 for e, g in zip(exp["fchg"], js_r["fchg"]))
+        assert sorted(tuple(r) for r in js_r["rings"]) == sorted(tuple(r) for r in exp["rings"])
+        assert js_r["codecTypes"] == exp["types"], (
+            f"JS {smi} MMFF94 atom types via codec parseSDF differ at "
+            f"{[(i, e, g) for i, (e, g) in enumerate(zip(exp['types'], js_r['codecTypes'])) if e != g][:8]}"
+        )
+        assert all(sym for sym in js_r["codecSymbols"]), f"JS {smi} unnamed MMFF94 atom type"
+
+    # 3. Typing a molecule never blocks the page: well under one 60 Hz frame per molecule
+    mean_ms = payload["totalMs"] / len(js_results)
+    assert mean_ms < 5.0, f"MMFF94 typing too slow for interactive use: {mean_ms:.3f} ms/molecule"
+
+
+def test_standalone_mmff94_refuses_out_of_library_atoms_by_name() -> None:
+    """Untypeable atoms are refused by name with atom index, element and rule violated."""
+    import mmff94 as MT
+
+    # Selenium is outside the MMFF94 atom-type library (the `[not-implemented:]` scope
+    # of `owl/components/structure-codec.md`): refused by name, never silently zero-typed.
+    atoms = [{"element": "C"}, {"element": "Se"}, {"element": "H"}, {"element": "H"}, {"element": "H"}]
+    bonds = [
+        {"i": 0, "j": 1, "kekuleOrder": 1},
+        {"i": 0, "j": 2, "kekuleOrder": 1},
+        {"i": 0, "j": 3, "kekuleOrder": 1},
+        {"i": 0, "j": 4, "kekuleOrder": 1},
+    ]
+    with pytest.raises(OM.MoleculeRefusalError) as exc:
+        MT.assign_mmff94_types(atoms, bonds)
+    assert exc.value.atom_index == 1
+    assert exc.value.element == "Se"
+    assert exc.value.rule == "mmff94_element_not_in_library"
+
+    # A boron centre is in the broader UFF library but has no MMFF94 atom type:
+    # refused as untypeable rather than substituted.
+    atoms_b = [{"element": "B"}, {"element": "H"}, {"element": "H"}, {"element": "H"}]
+    bonds_b = [{"i": 0, "j": k, "kekuleOrder": 1} for k in (1, 2, 3)]
+    with pytest.raises(OM.MoleculeRefusalError) as exc_b:
+        MT.assign_mmff94_types(atoms_b, bonds_b)
+    assert exc_b.value.atom_index == 0
+    assert exc_b.value.element == "B"
+    assert exc_b.value.rule == "mmff94_heavy_atom_untypeable"
+
+
+def test_standalone_mmff94_typing_is_invariant_to_atom_numbering() -> None:
+    """Permuting input atom order permutes MMFF94 atom types and formal charges identically."""
+    import mmff94 as MT
+
+    mol = Chem.AddHs(Chem.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)[O-]"))
+    atoms, bonds = _raw_kekule_graph(mol)
+    base = MT.assign_mmff94_types(atoms, bonds)
+
+    rng = np.random.default_rng(31337)
+    for _ in range(8):
+        perm = list(rng.permutation(len(atoms)))
+        inv = [0] * len(perm)
+        for new_idx, old_idx in enumerate(perm):
+            inv[old_idx] = new_idx
+        p_atoms = [atoms[old] for old in perm]
+        p_bonds = [{"i": inv[b["i"]], "j": inv[b["j"]], "kekuleOrder": b["kekuleOrder"]} for b in bonds]
+        per = MT.assign_mmff94_types(p_atoms, p_bonds)
+        for old_idx, new_idx in enumerate(inv):
+            assert per.atom_types[new_idx] == base.atom_types[old_idx]
+            assert abs(per.formal_charges[new_idx] - base.formal_charges[old_idx]) < 1e-12

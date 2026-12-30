@@ -1308,6 +1308,38 @@ def parse_structure(text: str, *, seed: int = 42) -> Topology:
     return parse_smiles(t, seed=seed)
 
 
+def perceive_mmff94(topo: Topology) -> Any:
+    """Perceives MMFF94 atom types and formal charges for an already-parsed topology and
+    annotates each atom in place with `mmffType`, `mmffTypeSymbol` and `mmffFormalCharge`.
+
+    Mirror of `perceiveMMFF94` in `viewer/codec.mjs`.  Needs nothing but the parsed
+    chemical graph: no pre-typed MMFF94 bundle is required.  Refuses by name (atom index,
+    element, rule) when an atom has no MMFF94 atom type.
+    """
+    import mmff94  # imported lazily: `mmff94` imports MoleculeRefusalError from this module
+
+    atoms = [
+        {"element": a["element"], "formalCharge": int(a.get("formalCharge", 0) or 0)}
+        for a in topo.atoms
+    ]
+    bonds = [
+        {
+            "i": int(b["i"]),
+            "j": int(b["j"]),
+            "kekuleOrder": b.get("kekuleOrder"),
+            "order": None if b.get("aromatic") else b.get("order"),
+            "aromatic": bool(b.get("aromatic", False)),
+        }
+        for b in topo.bonds
+    ]
+    perception = mmff94.assign_mmff94_types(atoms, bonds)
+    for i, atom in enumerate(topo.atoms):
+        atom["mmffType"] = perception.atom_types[i]
+        atom["mmffTypeSymbol"] = perception.type_symbols[i]
+        atom["mmffFormalCharge"] = perception.formal_charges[i]
+    return perception
+
+
 def write_sdf(topo: Topology, conformers: list[dict[str, Any]] | None = None) -> str:
     frames = conformers if conformers else [{"coords": topo.coords, "energy": None, "dE": None, "boltzmann_weight": None}]
     blocks = []

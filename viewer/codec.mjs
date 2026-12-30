@@ -2,6 +2,8 @@
 // parameterizer, MMFF94 pre-typed topology loader, 2D skeletal layout engine, stereochemistry-
 // preserving 3D distance-geometry embedder, and SDF / #mol= serializer.
 
+import {assignMMFF94Types} from './mmff94.mjs';
+
 export class MoleculeRefusalError extends Error {
   constructor(message, {atomIndex = null, element = null, rule = 'valence_or_syntax'} = {}) {
     super(message);
@@ -1279,6 +1281,9 @@ export function buildTopology({name, sourceFormat, smiles = null, atoms, bonds, 
       j: b.j,
       order: b.order,
       aromatic: Boolean(b.aromatic),
+      // Integer Kekule order is retained alongside the resonance-averaged order so that
+      // MMFF94 perception can count pi electrons from the Kekule structure.
+      kekuleOrder: b.kekuleOrder ?? (b.aromatic ? 1 : b.order),
       boEff: bo,
       kb,
       r0,
@@ -2236,6 +2241,35 @@ export function rotateDihedralInPlace(coords, j, k, movingAtoms, deltaDeg) {
 }
 
 // ---------------- EXPORTERS (MULTI-CONFORMER V2000 SDF & SHAREABLE #mol= FRAGMENT) ----------------
+// ---------------- STANDALONE MMFF94 PERCEPTION ----------------
+// Re-exported so a single `codec.mjs` import gives the whole zero-backend typing surface.
+export {perceiveRings, MMFF94_TYPE_SYMBOLS, MMFF94_AROMATIC_TYPES} from './mmff94.mjs';
+export {assignMMFF94Types};
+
+/**
+ * Perceives MMFF94 atom types and formal charges for an already-parsed topology and
+ * annotates each atom in place with `mmffType`, `mmffTypeSymbol` and `mmffFormalCharge`.
+ *
+ * Needs nothing but the parsed Kekule graph: no pre-typed MMFF94 bundle is required.
+ * Refuses by name (atom index, element, rule) when an atom has no MMFF94 atom type.
+ */
+export function perceiveMMFF94(topo) {
+  const atoms = topo.atoms.map(a => ({element: a.element, formalCharge: a.formalCharge || 0}));
+  const bonds = topo.bonds.map(b => ({
+    i: b.i,
+    j: b.j,
+    kekuleOrder: b.kekuleOrder ?? (b.aromatic ? null : b.order),
+    aromatic: Boolean(b.aromatic),
+  }));
+  const perception = assignMMFF94Types(atoms, bonds);
+  for (let i = 0; i < topo.atoms.length; i++) {
+    topo.atoms[i].mmffType = perception.atomTypes[i];
+    topo.atoms[i].mmffTypeSymbol = perception.typeSymbols[i];
+    topo.atoms[i].mmffFormalCharge = perception.formalCharges[i];
+  }
+  return perception;
+}
+
 export function exportSDF(topo, conformers = null) {
   const frames = conformers && conformers.length
     ? conformers

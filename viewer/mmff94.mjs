@@ -158,6 +158,70 @@ class MMFFGraph {
   }
 }
 
+// Expected bond-order sum for a neutral or charged main-group atom, used to decide how
+// many double bonds an aromatic-flagged atom must carry inside the aromatic system.
+const KEKULE_TARGET_VALENCE = {
+  5: (q) => 3 + q, 6: (q) => 4 - Math.abs(q), 7: (q) => 3 + q, 8: (q) => 2 + q,
+  15: (q) => 3 + q, 16: (q) => 2 + q,
+};
+
+/**
+ * Kekulizes a graph whose aromatic bonds arrived without an explicit integer order,
+ * so that MMFF94 perception always has a Kekule structure to count pi electrons from.
+ * Mutates `graph.bondOrder`.  Refuses by name when no Kekule structure exists.
+ */
+export function kekulizeAromaticBonds(graph, atoms) {
+  const aromBondIdx = [];
+  for (let bi = 0; bi < graph.bonds.length; bi++) if (graph.bondOrder[bi] === AROMATIC) aromBondIdx.push(bi);
+  if (!aromBondIdx.length) return;
+
+  const aromAtoms = new Set();
+  for (const bi of aromBondIdx) { aromAtoms.add(graph.bonds[bi].i); aromAtoms.add(graph.bonds[bi].j); }
+
+  // How many double bonds does each aromatic atom still need inside the aromatic system?
+  const needsDouble = [];
+  for (const u of [...aromAtoms].sort((a, b) => a - b)) {
+    const target = KEKULE_TARGET_VALENCE[graph.atomicNum[u]];
+    if (!target) continue;
+    let extra = 0;
+    for (const {bi} of graph.nbrs[u]) {
+      if (graph.bondOrder[bi] !== AROMATIC) extra += graph.bondOrder[bi] - 1;
+    }
+    const need = target(graph.formalCharge[u]) - (graph.degree(u) + extra);
+    if (need === 1) needsDouble.push(u);
+    else if (need > 1) {
+      throw new MoleculeRefusalError(
+        `Atom ${u} (${atoms[u].element}): aromatic ring atom needs ${need} double bonds, `
+        + 'which no Kekule structure can supply',
+        {atomIndex: u, element: atoms[u].element, rule: 'mmff94_kekulization_failed'},
+      );
+    }
+  }
+
+  const matched = new Set();
+  const chosen = new Set();
+  const solve = (k) => {
+    while (k < needsDouble.length && matched.has(needsDouble[k])) k++;
+    if (k >= needsDouble.length) return true;
+    const u = needsDouble[k];
+    for (const {to: v, bi} of graph.nbrs[u]) {
+      if (graph.bondOrder[bi] !== AROMATIC || matched.has(v) || !needsDouble.includes(v)) continue;
+      matched.add(u); matched.add(v); chosen.add(bi);
+      if (solve(k + 1)) return true;
+      chosen.delete(bi); matched.delete(v); matched.delete(u);
+    }
+    return false;
+  };
+  if (!solve(0)) {
+    const bad = needsDouble[0] ?? [...aromAtoms][0];
+    throw new MoleculeRefusalError(
+      `Atom ${bad} (${atoms[bad].element}): aromatic ring system admits no Kekule structure`,
+      {atomIndex: bad, element: atoms[bad].element, rule: 'mmff94_kekulization_failed'},
+    );
+  }
+  for (const bi of aromBondIdx) graph.bondOrder[bi] = chosen.has(bi) ? DOUBLE : SINGLE;
+}
+
 // ---------------------------------------------------------------------------------
 // 1. Ring perception (symmetrized smallest set of smallest rings)
 // ---------------------------------------------------------------------------------
@@ -393,8 +457,11 @@ function assignHybridization(graph, inputAromaticBonds) {
       const nouter = N_OUTER_ELECS[z] ?? 0;
       const totalValence = graph.valence(i);
       const chg = graph.formalCharge[i];
+      // Sigma bonds plus lone pairs.  Radical electrons are not modelled here: every
+      // structure the codec admits is closed-shell, so the lone-pair count is simply
+      // half the free electrons in both the sub-octet and the octet-or-above case.
       const numFree = nouter - (totalValence + chg);
-      norbs = deg + ((totalValence + nouter - chg < 8) ? Math.trunc(numFree / 2) : Math.trunc(numFree / 2));
+      norbs = deg + Math.trunc(numFree / 2);
     }
     if (norbs === 3) {
       isSp2[i] = 1;
@@ -579,6 +646,8 @@ class RingMembership {
 }
 
 function isRingAromatic(graph, ring) {
+  // Consecutive pairs only, leaving out the ring-closing bond, as in the reference
+  // implementation: a ring whose every other bond is aromatic has an aromatic closure too.
   for (let i = 0; i + 1 < ring.length; i++) {
     if (graph.orderBetween(ring[i], ring[i + 1]) !== AROMATIC) return false;
   }
@@ -1212,8 +1281,9 @@ function computeMMFFFormalCharges(graph, rm, atomTypes) {
 /**
  * Assigns MMFF94 atom types, aromaticity and formal charges from a raw chemical graph.
  *
- * @param {Array<{element: string, formalCharge?: number, aromatic?: boolean}>} atoms
- *        All atoms, hydrogens explicit.
+ * @param {Array<{element: string, formalCharge?: number}>} atoms
+ *        All atoms, hydrogens explicit.  No aromatic flag is read from atoms: ring
+ *        aromaticity is re-perceived from the Kekule bond orders alone.
  * @param {Array<{i: number, j: number, order?: number, kekuleOrder?: number, aromatic?: boolean}>} bonds
  *        Kekule bond orders (1, 2 or 3).  `kekuleOrder` wins over `order` when present,
  *        so graphs whose aromatic bonds carry order 1.5 are handled.
@@ -1223,6 +1293,9 @@ function computeMMFFFormalCharges(graph, rm, atomTypes) {
  */
 export function assignMMFF94Types(atoms, bonds) {
   const graph = new MMFFGraph(atoms, bonds);
+  // Aromatic bonds given without an integer order are Kekulized first: MMFF94
+  // aromaticity is re-perceived from a Kekule structure, never from an input flag.
+  kekulizeAromaticBonds(graph, atoms);
   const rings = perceiveRings(graph);
 
   const inputAromaticBonds = new Uint8Array(bonds.length);
