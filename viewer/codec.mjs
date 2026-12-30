@@ -2,7 +2,7 @@
 // parameterizer, MMFF94 pre-typed topology loader, 2D skeletal layout engine, stereochemistry-
 // preserving 3D distance-geometry embedder, and SDF / #mol= serializer.
 
-import {assignMMFF94Types} from './mmff94.mjs';
+import {assignMMFF94Types, perceiveAromaticity} from './mmff94.mjs';
 
 export class MoleculeRefusalError extends Error {
   constructor(message, {atomIndex = null, element = null, rule = 'valence_or_syntax'} = {}) {
@@ -1117,21 +1117,28 @@ function findSmallRings(nAtoms, bonds) {
   return [...ringMap.values()].sort((a, b) => a.length - b.length);
 }
 
+// Perceives ring aromaticity on a freshly parsed Kekule graph and promotes aromatic ring
+// bonds to the resonance-averaged order 1.5, retaining the integer Kekule order.
+//
+// Delegates to the `4n+2` pi-electron model in `mmff94.mjs`, which is held against `RDKit`
+// over the whole differential corpus, so 5-membered heteroaromatics (thiophene, pyrrole,
+// furan, imidazole, oxazole) are perceived exactly as 6-membered rings are and get
+// `C_R` / `N_R` / `O_R` / `S_R` rather than silently worse non-resonant `UFF` types.
 function perceiveKekuleAromaticity(atoms, bonds) {
-  const rings = findSmallRings(atoms.length, bonds);
-  for (const ring of rings) {
-    if (ring.length !== 6 && ring.length !== 5) continue;
-    const rSet = new Set(ring);
-    const rBonds = bonds.filter(b => rSet.has(b.i) && rSet.has(b.j));
-    if (ring.length === 6) {
-      const dblCount = rBonds.filter(b => b.order === 2 || b.aromatic).length;
-      const allSp2Elem = ring.every(u => ['C', 'N'].includes(atoms[u].element));
-      if (allSp2Elem && dblCount === 3) {
-        for (const u of ring) atoms[u].aromatic = true;
-        for (const b of rBonds) { b.aromatic = true; if (!b.kekuleOrder) b.kekuleOrder = b.order; b.order = 1.5; }
-      }
-    }
-  }
+  if (!bonds.length) return;
+  const {aromaticAtoms, aromaticBonds} = perceiveAromaticity(
+    atoms.map(a => ({element: a.element, formalCharge: a.formalCharge || 0})),
+    bonds.map(b => ({i: b.i, j: b.j, kekuleOrder: b.kekuleOrder, order: b.order, aromatic: b.aromatic})),
+  );
+  for (let i = 0; i < atoms.length; i++) if (aromaticAtoms[i]) atoms[i].aromatic = true;
+  bonds.forEach((b, bi) => {
+    if (!aromaticBonds[bi]) return;
+    // Only a bond being promoted from an integer Kekule order records that order; a bond
+    // that already arrived aromatic has no meaningful integer order to keep.
+    if (!b.aromatic && (b.kekuleOrder === undefined || b.kekuleOrder === null)) b.kekuleOrder = b.order;
+    b.aromatic = true;
+    b.order = 1.5;
+  });
 }
 
 function perceive2DWedgeChirality(atoms, bonds, coords2d) {

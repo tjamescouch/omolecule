@@ -82,7 +82,10 @@ const AROMATIC = 12;
  * `atoms`: [{element, formalCharge}]; `bonds`: [{i, j, order}] with Kekule orders 1/2/3.
  */
 class MMFFGraph {
-  constructor(atoms, bonds) {
+  /** `tolerant` keeps elements outside the MMFF94 library instead of refusing them, so that
+   *  aromaticity perception can serve the wider `UFF` element library; such atoms get atomic
+   *  number 0 and can never be perceived aromatic. */
+  constructor(atoms, bonds, {tolerant = false} = {}) {
     const n = atoms.length;
     this.n = n;
     this.atomicNum = new Int32Array(n);
@@ -97,6 +100,11 @@ class MMFFGraph {
     for (let i = 0; i < n; i++) {
       const el = atoms[i].element;
       const z = ATOMIC_NUMBER[el];
+      if (!z && tolerant) {
+        this.atomicNum[i] = 0;
+        this.formalCharge[i] = atoms[i].formalCharge || 0;
+        continue;
+      }
       if (!z) {
         throw new MoleculeRefusalError(
           `Atom ${i} (${el}): element is outside the MMFF94 atom-type library`,
@@ -109,7 +117,10 @@ class MMFFGraph {
     bonds.forEach((b, bi) => {
       // A Kekule order always wins: MMFF94 perception counts pi electrons from the
       // Kekule structure, so an aromatic flag alone is only a fallback.
-      const explicitOrder = b.kekuleOrder ?? ((b.order === 1.5 || b.order === undefined) ? null : b.order);
+      let explicitOrder = b.kekuleOrder ?? null;
+      if (explicitOrder === null && !b.aromatic) {
+        explicitOrder = (b.order === 1.5 || b.order === undefined) ? null : b.order;
+      }
       const order = explicitOrder === null
         ? (b.aromatic ? AROMATIC : 1)
         : Math.round(explicitOrder);
@@ -1291,10 +1302,10 @@ function computeMMFFFormalCharges(graph, rm, atomTypes) {
  *            aromaticAtoms: Uint8Array, aromaticBonds: Uint8Array, rings: number[][]}}
  * @throws {MoleculeRefusalError} naming the atom index, element and rule violated.
  */
-export function assignMMFF94Types(atoms, bonds) {
-  const graph = new MMFFGraph(atoms, bonds);
-  // Aromatic bonds given without an integer order are Kekulized first: MMFF94
-  // aromaticity is re-perceived from a Kekule structure, never from an input flag.
+function perceiveGraphAromaticity(atoms, bonds, {tolerant = false} = {}) {
+  const graph = new MMFFGraph(atoms, bonds, {tolerant});
+  // Aromatic bonds given without an integer order are Kekulized first: aromaticity is
+  // re-perceived from a Kekule structure, never taken from an input flag.
   kekulizeAromaticBonds(graph, atoms);
   const rings = perceiveRings(graph);
 
@@ -1303,6 +1314,25 @@ export function assignMMFF94Types(atoms, bonds) {
   const isSp2 = assignHybridization(graph, inputAromaticBonds);
 
   setMMFFAromaticity(graph, rings, isSp2);
+  return {graph, rings};
+}
+
+/**
+ * Perceives ring aromaticity alone, for force fields that only need resonance flags
+ * (`UFF`'s `C_R` / `N_R` / `O_R` / `S_R`) rather than full MMFF94 atom types.
+ *
+ * Runs the same verified `4n+2` pi-electron model as `assignMMFF94Types`, so a 5-membered
+ * heteroaromatic such as thiophene, pyrrole, furan, imidazole or oxazole is perceived
+ * aromatic exactly as a 6-membered ring is.  Elements outside the MMFF94 library are
+ * tolerated and simply never perceived aromatic.
+ */
+export function perceiveAromaticity(atoms, bonds) {
+  const {graph, rings} = perceiveGraphAromaticity(atoms, bonds, {tolerant: true});
+  return {aromaticAtoms: graph.isAromatic, aromaticBonds: graph.bondIsAromatic, rings};
+}
+
+export function assignMMFF94Types(atoms, bonds) {
+  const {graph, rings} = perceiveGraphAromaticity(atoms, bonds);
   const rm = new RingMembership(graph, rings);
 
   const atomTypes = new Int32Array(graph.n);

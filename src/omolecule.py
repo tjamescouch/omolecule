@@ -528,6 +528,30 @@ def build_uff_topology(
     n = len(raw_atoms)
     if n == 0:
         raise MoleculeRefusalError("Empty molecular graph", atom_index=0, element="", rule="empty_graph")
+
+    # Perceive ring aromaticity before typing, so that a molecule parsed from a coordinate
+    # record gets resonant `*_R` types rather than silently worse non-resonant ones.  Uses
+    # the same 4n+2 pi-electron model as `mmff94.assign_mmff94_types`, which is held against
+    # `rdkit` over the whole differential corpus, and mirrors `perceiveKekuleAromaticity`
+    # in `viewer/codec.mjs`.
+    if raw_bonds:
+        import mmff94  # imported lazily: `mmff94` imports MoleculeRefusalError from this module
+
+        perceived = mmff94.perceive_aromaticity(raw_atoms, raw_bonds)
+        for idx, is_arom in enumerate(perceived["aromatic_atoms"]):
+            if is_arom:
+                raw_atoms[idx]["aromatic"] = True
+        for bi, is_arom in enumerate(perceived["aromatic_bonds"]):
+            if not is_arom:
+                continue
+            b = raw_bonds[bi]
+            # Only a bond being promoted from an integer Kekule order records that order; a
+            # bond that already arrived aromatic has no meaningful integer order to keep.
+            if not b.get("aromatic") and b.get("kekuleOrder") is None:
+                b["kekuleOrder"] = b.get("order", 1.0)
+            b["aromatic"] = True
+            b["order"] = 1.5
+
     adj = [[] for _ in range(n)]
     val_sum = [0.0] * n
     max_order = [1.0] * n

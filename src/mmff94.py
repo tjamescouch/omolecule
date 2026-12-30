@@ -100,7 +100,11 @@ class MMFFGraph:
     `atoms`: [{element, formalCharge}]; `bonds`: [{i, j, order}] with Kekule orders 1/2/3.
     """
 
-    def __init__(self, atoms: list[dict[str, Any]], bonds: list[dict[str, Any]]) -> None:
+    def __init__(self, atoms: list[dict[str, Any]], bonds: list[dict[str, Any]], *, tolerant: bool = False) -> None:
+        """`tolerant` keeps elements outside the MMFF94 library instead of refusing them, so
+        that aromaticity perception can serve the wider UFF element library; such atoms get
+        atomic number 0 and can never be perceived aromatic.
+        """
         n = len(atoms)
         self.n = n
         self.atomic_num: list[int] = [0] * n
@@ -115,6 +119,11 @@ class MMFFGraph:
         for i in range(n):
             el = atoms[i].get("element")
             z = ATOMIC_NUMBER.get(el) if isinstance(el, str) else None
+            if not z and tolerant:
+                fc_t = atoms[i].get("formalCharge", atoms[i].get("formal_charge"))
+                self.atomic_num[i] = 0
+                self.formal_charge[i] = int(fc_t) if fc_t else 0
+                continue
             if not z:
                 raise MoleculeRefusalError(
                     f"Atom {i} ({el}): element is outside the MMFF94 atom-type library",
@@ -130,11 +139,10 @@ class MMFFGraph:
             # A Kekule order always wins: MMFF94 perception counts pi electrons from the
             # Kekule structure, so an aromatic flag alone is only a fallback.
             kekule = b.get("kekuleOrder", b.get("kekule_order"))
-            if kekule is None:
+            explicit_order = kekule
+            if explicit_order is None and not b.get("aromatic"):
                 raw = b.get("order")
                 explicit_order = None if (raw == 1.5 or raw is None) else raw
-            else:
-                explicit_order = kekule
             if explicit_order is None:
                 order = AROMATIC if b.get("aromatic") else 1
             else:
@@ -1468,6 +1476,42 @@ class MMFF94Perception:
     rings: list[list[int]]
 
 
+def _perceive_graph_aromaticity(
+    atoms: list[dict[str, Any]],
+    bonds: list[dict[str, Any]],
+    *,
+    tolerant: bool = False,
+) -> tuple[MMFFGraph, list[list[int]]]:
+    graph = MMFFGraph(atoms, bonds, tolerant=tolerant)
+    # Aromatic bonds given without an integer order are Kekulized first: aromaticity is
+    # re-perceived from a Kekule structure, never taken from an input flag.
+    kekulize_aromatic_bonds(graph, atoms)
+    rings = perceive_rings(graph)
+    input_aromatic_bonds = [1 if b.get("aromatic") else 0 for b in bonds]
+    is_sp2 = _assign_hybridization(graph, input_aromatic_bonds)
+    set_mmff_aromaticity(graph, rings, is_sp2)
+    return graph, rings
+
+
+def perceive_aromaticity(atoms: list[dict[str, Any]], bonds: list[dict[str, Any]]) -> dict[str, Any]:
+    """Perceives ring aromaticity alone, for force fields that only need resonance flags
+    (UFF's `C_R` / `N_R` / `O_R` / `S_R`) rather than full MMFF94 atom types.
+
+    Runs the same verified 4n+2 pi-electron model as `assign_mmff94_types`, so a 5-membered
+    heteroaromatic such as thiophene, pyrrole, furan, imidazole or oxazole is perceived
+    aromatic exactly as a 6-membered ring is.  Elements outside the MMFF94 library are
+    tolerated and simply never perceived aromatic.
+
+    Mirror of `perceiveAromaticity` in `viewer/mmff94.mjs`.
+    """
+    graph, rings = _perceive_graph_aromaticity(atoms, bonds, tolerant=True)
+    return {
+        "aromatic_atoms": [bool(x) for x in graph.is_aromatic],
+        "aromatic_bonds": [bool(x) for x in graph.bond_is_aromatic],
+        "rings": rings,
+    }
+
+
 def assign_mmff94_types(atoms: list[dict[str, Any]], bonds: list[dict[str, Any]]) -> MMFF94Perception:
     """Assigns MMFF94 atom types, aromaticity and formal charges from a raw chemical graph.
 
@@ -1479,16 +1523,7 @@ def assign_mmff94_types(atoms: list[dict[str, Any]], bonds: list[dict[str, Any]]
 
     Raises `MoleculeRefusalError` naming the atom index, element and rule violated.
     """
-    graph = MMFFGraph(atoms, bonds)
-    # Aromatic bonds given without an integer order are Kekulized first: MMFF94
-    # aromaticity is re-perceived from a Kekule structure, never from an input flag.
-    kekulize_aromatic_bonds(graph, atoms)
-    rings = perceive_rings(graph)
-
-    input_aromatic_bonds = [1 if b.get("aromatic") else 0 for b in bonds]
-    is_sp2 = _assign_hybridization(graph, input_aromatic_bonds)
-
-    set_mmff_aromaticity(graph, rings, is_sp2)
+    graph, rings = _perceive_graph_aromaticity(atoms, bonds)
     rm = RingMembership(graph, rings)
 
     atom_types = [0] * graph.n
