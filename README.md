@@ -45,5 +45,11 @@ required copyright notice and disclaimer are reproduced in both file headers.
 
 No Merck `MMFF94` `*.PAR` numeric parameter table is redistributed here. Those tables
 carry *"Copyright (c) Merck and Co., Inc., 1994, 1995, 1996 — All Rights Reserved"* with
-no redistribution grant, so `MMFF94` **energy** parameters are not embedded; `MMFF94`
-atom typing and formal charges need none of them and run standalone.
+no redistribution grant, so `MMFF94` **energy** parameters are never embedded: the page
+reads them at run time from a parameter set you supply yourself — your own copy of
+`MMFFPROP.PAR`, `MMFFBOND.PAR`, `MMFFANG.PAR`, `MMFFTOR.PAR`, `MMFFVDW.PAR`,
+`MMFFCHG.PAR` and friends, from an RDKit or Open Babel installation or from the Wiley
+supplementary material.
+
+`MMFF94` **atom typing and formal charges need none of that** and run standalone, with
+no parameter set and no network access.
