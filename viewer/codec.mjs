@@ -1176,29 +1176,35 @@ export function buildTopology({name, sourceFormat, smiles = null, atoms, bonds, 
     });
   }
 
+  // Per-atom graph invariants, computed before typing so that the amide / aniline
+  // conjugation test below can read a neighbour's own maximum bond order. The python
+  // engine runs the identical rule over the identical invariants; see
+  // `build_uff_topology` in `src/omolecule.py`.
+  const atomMaxBo = new Float64Array(n).fill(1);
+  const atomHasArom = new Uint8Array(n);
+  for (let i = 0; i < n; i++) if (atoms[i].aromatic) atomHasArom[i] = 1;
+  for (let i = 0; i < n; i++) {
+    for (const nb of adj[i]) {
+      if (nb.order > atomMaxBo[i]) atomMaxBo[i] = nb.order;
+      if (bonds[nb.bi].aromatic) atomHasArom[i] = 1;
+    }
+  }
+
   // 1. Assign UFF atom types & hybridization deterministically (solely from local graph invariants)
   const atomTypes = new Array(n);
   const hybridizations = new Array(n);
   for (let i = 0; i < n; i++) {
     const a = atoms[i];
     const deg = adj[i].length;
-    let maxBo = 0;
     let boSum = 0;
-    let hasArom = a.aromatic;
-    let attachedToSp2 = false;
-    for (const nb of adj[i]) {
-      maxBo = Math.max(maxBo, nb.order);
-      boSum += nb.order;
-      if (bonds[nb.bi].aromatic) hasArom = true;
-      // Check amide / ester / aniline resonance conjugation (N or O adjacent to C=O, C=N, S=O, or aromatic ring)
-      const other = atoms[nb.to];
-      if (other.aromatic) attachedToSp2 = true;
-      for (const nb2 of adj[nb.to]) {
-        if (nb2.to !== i && nb2.order >= 1.5 && ['C', 'N', 'O', 'S', 'P'].includes(atoms[nb2.to].element)) {
-          if (['C', 'S', 'P'].includes(other.element)) attachedToSp2 = true;
-        }
-      }
-    }
+    for (const nb of adj[i]) boSum += nb.order;
+    const maxBo = atomMaxBo[i];
+    const hasArom = atomHasArom[i] === 1;
+    // Amide / aniline resonance conjugation: a neighbouring C, S or P that is itself
+    // aromatic or carries a double bond (Rappe 1992 treats such a nitrogen as resonant).
+    const attachedToSp2 = adj[i].some(nb =>
+      ['C', 'S', 'P'].includes(atoms[nb.to].element)
+      && (atomHasArom[nb.to] === 1 || atomMaxBo[nb.to] >= 1.9));
 
     let uffType = null;
     if (a.element === 'H') uffType = 'H_';
@@ -1221,7 +1227,10 @@ export function buildTopology({name, sourceFormat, smiles = null, atoms, bonds, 
     } else if (a.element === 'N') {
       if (hasArom) uffType = 'N_R';
       else if (maxBo >= 3 || (deg === 2 && Math.round(boSum) === 4)) uffType = 'N_1';
-      else if (maxBo >= 2 || (deg <= 3 && attachedToSp2 && (a.formalCharge || 0) <= 0)) uffType = 'N_2';
+      else if (maxBo >= 2) uffType = 'N_2';
+      // Amide, aniline and guanidine nitrogen is resonant, not sp2: `N_R` carries
+      // theta0 120.0 and r1 0.699 against `N_2`'s 111.2 and 0.685.
+      else if (attachedToSp2 && deg <= 3 && (a.formalCharge || 0) === 0) uffType = 'N_R';
       else uffType = 'N_3';
     } else if (a.element === 'O') {
       if (hasArom) uffType = 'O_R';
@@ -1266,15 +1275,17 @@ export function buildTopology({name, sourceFormat, smiles = null, atoms, bonds, 
   const bondR0Map = new Map();
   for (let bi = 0; bi < bonds.length; bi++) {
     const b = bonds[bi];
-    // Resonance bond order 1.41 for amide C-N (Rappe 1992)
+    // Resonance bond order 1.41 for the amide C-N bond (Rappe 1992). Keyed on the graph,
+    // not on type names: a formally single C-N bond whose carbon carries a double-bonded
+    // oxygen. The python engine runs the identical rule; see `build_uff_topology`.
     let bo = b.aromatic ? 1.5 : b.order;
     if (!b.aromatic && b.order === 1) {
-      const ti = atomTypes[b.i], tj = atomTypes[b.j];
-      const isAmideCN =
-        (ti === 'C_2' && tj === 'N_2' && adj[b.i].some(nb => atoms[nb.to].element === 'O' && nb.order >= 2)) ||
-        (tj === 'C_2' && ti === 'N_2' && adj[b.j].some(nb => atoms[nb.to].element === 'O' && nb.order >= 2));
-      if (isAmideCN) bo = 1.41;
-      else if ((ti === 'C_R' || ti === 'C_2') && (tj === 'C_R' || tj === 'C_2') && ti !== tj) bo = 1.25;
+      const ei = atoms[b.i].element, ej = atoms[b.j].element;
+      const carbonylC = (c, other) =>
+        atoms[c].element === 'C' && atoms[other].element === 'N'
+        && adj[c].some(nb => atoms[nb.to].element === 'O' && nb.order >= 2);
+      if ((ei === 'C' && ej === 'N' && carbonylC(b.i, b.j))
+          || (ej === 'C' && ei === 'N' && carbonylC(b.j, b.i))) bo = 1.41;
     }
     const pi = UFF_TYPES[atomTypes[b.i]];
     const pj = UFF_TYPES[atomTypes[b.j]];

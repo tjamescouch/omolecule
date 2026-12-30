@@ -624,7 +624,10 @@ def build_uff_topology(
             elif max_order[i] >= 1.9:
                 hyb, ut = "sp2", "O_2"
             else:
-                hyb, ut = "sp3", "O_3"
+                # A terminal anionic oxygen conjugated to a carbonyl or aromatic carbon
+                # (carboxylate, phenolate) is delocalized, not an sp3 ether oxygen.
+                conj_o = any(raw_atoms[nb]["element"] in ("C", "S", "P") and (has_arom[nb] or max_order[nb] >= 1.9) for nb, _, _ in adj[i])
+                hyb, ut = ("sp2", "O_2") if (deg == 1 and fc < 0 and conj_o) else ("sp3", "O_3")
         elif el == "S":
             if has_arom[i]:
                 hyb, ut = "aromatic", "S_R"
@@ -677,11 +680,24 @@ def build_uff_topology(
         ti, tj = UFF_TYPES[uff_types[i]], UFF_TYPES[uff_types[j]]
         arom = bool(b.get("aromatic", False))
         order = float(b.get("order", 1.0))
-        bo = 1.41 if arom else order
-        r_bo = -0.1332 * (ti["r1"] + tj["r1"]) * math.log(max(0.25, bo))
+        # Rappe 1992 resonant bond orders: 1.5 for an aromatic bond, and 1.41 for the amide
+        # C-N bond, identified from the graph as a formally single C-N bond whose carbon
+        # carries a double-bonded oxygen. The js engine runs the identical rule; see
+        # `buildTopology` in `viewer/codec.mjs`.
+        if arom:
+            bo = 1.5
+        else:
+            bo = order
+            if order == 1.0:
+                ei, ej = _norm_element(raw_atoms[i]["element"], i), _norm_element(raw_atoms[j]["element"], j)
+                def _carbonyl_c(c: int) -> bool:
+                    return any(_norm_element(raw_atoms[nb]["element"], nb) == "O" and nb_bo >= 2 for nb, nb_bo, _ in adj[c])
+                if (ei == "C" and ej == "N" and _carbonyl_c(i)) or (ej == "C" and ei == "N" and _carbonyl_c(j)):
+                    bo = 1.41
+        r_bo = -0.1332 * (ti["r1"] + tj["r1"]) * math.log(max(0.5, bo))
         sq_i, sq_j = math.sqrt(ti["chi"]), math.sqrt(tj["chi"])
         r_en = ti["r1"] * tj["r1"] * ((sq_i - sq_j) ** 2) / (ti["chi"] * ti["r1"] + tj["chi"] * tj["r1"])
-        r0 = ti["r1"] + tj["r1"] + r_bo - r_en
+        r0 = max(0.5, ti["r1"] + tj["r1"] + r_bo - r_en)
         kb = 664.12 * ti["Z1"] * tj["Z1"] / (r0 ** 3)
         bond_r0_map[(min(i, j), max(i, j))] = r0
         bonds.append({"i": i, "j": j, "order": order, "aromatic": arom, "kb": kb, "r0": r0, "cs": 0.0})
