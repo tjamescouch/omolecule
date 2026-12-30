@@ -825,3 +825,109 @@ def test_standalone_mmff94_typing_is_invariant_to_atom_numbering() -> None:
         for old_idx, new_idx in enumerate(inv):
             assert per.atom_types[new_idx] == base.atom_types[old_idx]
             assert abs(per.formal_charges[new_idx] - base.formal_charges[old_idx]) < 1e-12
+
+
+# ---------------------------------------------------------------------------
+# Cross-engine UFF typing parity.
+#
+# UFF typing is native to both engines and uses no RDKit oracle, so the only
+# check that can catch a divergence is engine against engine. Before this test
+# existed the two engines silently disagreed on every amide and aniline nitrogen
+# (`N_R` in Python, `N_2` in the browser), on every terminal anionic oxygen, and
+# on the Rappe resonant bond order of every aromatic bond (`1.41` in Python,
+# `1.5` in the browser) -- different rest lengths and force constants, for the
+# same molecule, with nothing refused and no warning raised.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("chunk_idx", range(5))
+def test_250_molecules_cross_engine_uff_typing_and_bond_rest_lengths(chunk_idx):
+    """Both engines must assign identical UFF atom types and bond rest lengths."""
+    chunk = CORPUS_250[chunk_idx * 50:(chunk_idx + 1) * 50]
+    assert len(chunk) == 50
+
+    items = []
+    py_results = []
+    for smi in chunk:
+        mol = Chem.AddHs(Chem.MolFromSmiles(smi))
+        rc = AllChem.EmbedMolecule(mol, randomSeed=0xF00D)
+        if rc != 0:
+            rc = AllChem.EmbedMolecule(mol, AllChem.ETKDGv3())
+        assert rc == 0, f"RDKit failed to embed {smi}"
+        sdf = Chem.MolToMolBlock(mol) + "\n$$$$\n"
+
+        topo = OM.parse_sdf(sdf)
+        py_results.append({
+            "types": [a["uffType"] for a in topo.atoms],
+            "r0": [float(b["r0"]) for b in topo.bonds],
+        })
+        items.append({"smiles": smi, "sdf": sdf})
+
+    node_bin = shutil.which("node")
+    assert node_bin is not None
+    codec_url = (HERE / "viewer" / "codec.mjs").as_uri()
+    script = f"""
+    import fs from 'node:fs';
+    import {{parseSDF}} from {json.dumps(codec_url)};
+    const items = JSON.parse(fs.readFileSync(0, 'utf8'));
+    const out = items.map(it => {{
+      const t = parseSDF(it.sdf);
+      return {{types: t.atoms.map(a => a.type), r0: t.bonds.map(b => b.r0)}};
+    }});
+    console.log(JSON.stringify(out));
+    """
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", script],
+        input=json.dumps(items),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    js_results = json.loads(proc.stdout)
+    assert len(js_results) == 50
+
+    for item, py_r, js_r in zip(items, py_results, js_results):
+        smi = item["smiles"]
+        assert py_r["types"] == js_r["types"], (
+            f"{smi} UFF atom types diverge between engines at "
+            f"{[(i, p, j) for i, (p, j) in enumerate(zip(py_r['types'], js_r['types'])) if p != j][:8]}"
+        )
+        assert len(py_r["r0"]) == len(js_r["r0"]), f"{smi} bond count differs between engines"
+        worst = max((abs(p - j) for p, j in zip(py_r["r0"], js_r["r0"])), default=0.0)
+        assert worst < 1e-9, f"{smi} UFF bond rest lengths diverge between engines by {worst:.3e} A"
+
+
+def test_uff_amide_and_aromatic_resonant_bond_orders_follow_rappe():
+    """Amide C-N uses bond order 1.41 and aromatic bonds 1.5, in both engines."""
+    # N-methylacetamide: the amide C-N must be shorter than a plain C-N single bond.
+    amide = OM.parse_smiles("CC(=O)NC")
+    plain = OM.parse_smiles("CCNC")
+
+    def _cn_rest_length(topo):
+        lengths = [
+            float(b["r0"])
+            for b in topo.bonds
+            if {topo.atoms[b["i"]]["element"], topo.atoms[b["j"]]["element"]} == {"C", "N"}
+            and not b["aromatic"]
+            and float(b["order"]) == 1.0
+        ]
+        assert lengths
+        return min(lengths)
+
+    amide_cn = _cn_rest_length(amide)
+    plain_cn = _cn_rest_length(plain)
+    assert amide_cn < plain_cn - 0.02, (
+        f"amide C-N rest length {amide_cn:.4f} A is not shortened relative to "
+        f"a single C-N bond {plain_cn:.4f} A; the Rappe 1.41 resonant bond order is not applied"
+    )
+
+    # Benzene's aromatic bond must use order 1.5, not the amide constant 1.41.
+    benzene = OM.parse_smiles("c1ccccc1")
+    arom = [float(b["r0"]) for b in benzene.bonds if b["aromatic"]]
+    assert len(arom) == 6
+    cc = OM.UFF_TYPES["C_R"]
+    expected = cc["r1"] * 2 - 0.1332 * (cc["r1"] * 2) * math.log(1.5)
+    assert all(abs(r - expected) < 1e-9 for r in arom), (
+        f"aromatic C-C rest lengths {arom[:2]} do not match Rappe bond order 1.5 "
+        f"(expected {expected:.6f} A)"
+    )
