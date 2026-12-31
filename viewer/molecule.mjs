@@ -15,6 +15,19 @@ import {
   ele_eg,
   gb_pair_eg,
   trilinear_eg,
+  sasa_pair_eg,
+  alchem_vdw_eg,
+  alchem_ele_eg,
+  bond_hvp,
+  angle_hvp,
+  uff_angle_hvp,
+  torsion_hvp,
+  oop_hvp,
+  vdw_hvp,
+  ele_hvp,
+  gb_pair_hvp,
+  sasa_pair_hvp,
+  trilinear_hvp,
 } from './potentials.sel.mjs';
 import {measureDihedralDeg, mulberry32, rotateDihedralInPlace} from './codec.mjs';
 
@@ -31,6 +44,8 @@ export function evaluateEnergyForces(topo, coords, opts = {}) {
   const bondEnergies = new Float64Array(topo.bonds.length);
   const softR = opts.softR ?? 0.0;
   const includeSolvation = Boolean(opts.solvation);
+  const includeSasa = Boolean(opts.includeSasa);
+  const solventDielectric = opts.solventDielectric ?? 78.5;
   const diel = opts.diel ?? 1.0;
 
   let eBond = 0.0;
@@ -160,9 +175,11 @@ export function evaluateEnergyForces(topo, coords, opts = {}) {
   // 6. Optional Still Generalized-Born Implicit Continuum Aqueous Solvation (gb_pair_eg)
   //    eps_in = 1.0, eps_water = 78.5 => -0.5 * (1 - 1/78.5) = -0.493630573 for self (i==k),
   //    and -(1 - 1/78.5) = -0.987261146 for unique off-diagonal pairs (i < k)!
+  let ePolarSolvation = 0.0;
+  let eSasa = 0.0;
   if (includeSolvation) {
-    const preSelf = -0.5 * (1.0 - 1.0 / 78.5);
-    const prePair = -1.0 * (1.0 - 1.0 / 78.5);
+    const preSelf = -0.5 * (1.0 - 1.0 / solventDielectric);
+    const prePair = -1.0 * (1.0 - 1.0 / solventDielectric);
     for (let idx = 0; idx < topo.gbPairs.length; idx++) {
       const gp = topo.gbPairs[idx];
       if (Math.abs(gp.qProd) < 1e-14) continue;
@@ -173,13 +190,37 @@ export function evaluateEnergyForces(topo, coords, opts = {}) {
         gp.qProd, gp.riBorn, gp.rkBorn,
         gp.isSelf ? preSelf : prePair,
       );
-      eSolvation += egb;
+      ePolarSolvation += egb;
       if (!gp.isSelf) {
         forces[i3] -= gx; forces[i3 + 1] -= gy; forces[i3 + 2] -= gz;
         forces[k3] += gx; forces[k3 + 1] += gy; forces[k3 + 2] += gz;
       }
     }
   }
+  if (includeSasa) {
+    const gamma = 0.0054, probe = 1.4, overlapCoeff = 0.12, sigScale = 0.72;
+    for (let i = 0; i < n; i++) {
+      const ri = topo.atoms[i].rvdw + probe;
+      eSasa += gamma * 4.0 * Math.PI * ri * ri;
+      const i3 = 3 * i;
+      for (let k = i + 1; k < n; k++) {
+        const rk = topo.atoms[k].rvdw + probe;
+        const wBurial = gamma * overlapCoeff * Math.PI * ri * rk;
+        const sig = sigScale * (ri + rk);
+        const invS2 = 1.0 / Math.max(1e-12, sig * sig);
+        const k3 = 3 * k;
+        const [es, gsx, gsy, gsz] = sasa_pair_eg(
+          coords[i3], coords[i3 + 1], coords[i3 + 2],
+          coords[k3], coords[k3 + 1], coords[k3 + 2],
+          wBurial, invS2,
+        );
+        eSasa += es;
+        forces[i3] -= gsx; forces[i3 + 1] -= gsy; forces[i3 + 2] -= gsz;
+        forces[k3] += gsx; forces[k3 + 1] += gsy; forces[k3 + 2] += gsz;
+      }
+    }
+  }
+  eSolvation = ePolarSolvation + eSasa;
 
   // 7. Optional Pocket Grid / Flexible Sidechain Potential (via trilinear_eg + vdw_eg / ele_eg)
   if (opts.pocketGrid) {
@@ -266,6 +307,8 @@ export function evaluateEnergyForces(topo, coords, opts = {}) {
     vdw: eVdw,
     electrostatic: eElectrostatic,
     solvation: eSolvation,
+    polarSolvation: ePolarSolvation,
+    sasa: eSasa,
     pocket: ePocket,
     restraint: eRestraint,
     maxForce,
@@ -1390,5 +1433,512 @@ export function evaluatePocketPose(topo, coords, pocketGrid, unboundMinEnergy = 
     forces: gridEv.forces,
     maxForce: gridEv.maxForce,
     atomStrain: intraEv.atomStrain,
+  };
+}
+
+
+// ---------------- NESTED .SEL ANALYTICAL HESSIAN, IR SPECTROSCOPY & ALCHEMICAL KERNELS ----------------
+
+export function evaluateHessianVectorProduct(topo, coords, vec, opts = {}) {
+  const n = topo.nAtoms;
+  const hv = new Float64Array(n * 3);
+  const softR = opts.softR ?? 0.0;
+  const includeSolvation = Boolean(opts.solvation);
+  const includeSasa = Boolean(opts.includeSasa);
+  const solventDielectric = opts.solventDielectric ?? 78.5;
+  const diel = opts.diel ?? 1.0;
+
+  for (let idx = 0; idx < topo.bonds.length; idx++) {
+    const b = topo.bonds[idx];
+    const i3 = 3 * b.i, j3 = 3 * b.j;
+    const [hx, hy, hz] = bond_hvp(
+      coords[i3], coords[i3 + 1], coords[i3 + 2],
+      coords[j3], coords[j3 + 1], coords[j3 + 2],
+      b.kb, b.r0, b.cs,
+      vec[i3] - vec[j3], vec[i3 + 1] - vec[j3 + 1], vec[i3 + 2] - vec[j3 + 2],
+    );
+    hv[i3] += hx; hv[i3 + 1] += hy; hv[i3 + 2] += hz;
+    hv[j3] -= hx; hv[j3 + 1] -= hy; hv[j3 + 2] -= hz;
+  }
+
+  for (let idx = 0; idx < topo.angles.length; idx++) {
+    const ag = topo.angles[idx];
+    const i3 = 3 * ag.i, j3 = 3 * ag.j, k3 = 3 * ag.k;
+    const res = ag.mode === 'uff'
+      ? uff_angle_hvp(
+          coords[i3], coords[i3 + 1], coords[i3 + 2],
+          coords[j3], coords[j3 + 1], coords[j3 + 2],
+          coords[k3], coords[k3 + 1], coords[k3 + 2],
+          ag.ka, ag.c0, ag.c1, ag.c2, ag.c3, ag.c4,
+          vec[i3], vec[i3 + 1], vec[i3 + 2],
+          vec[j3], vec[j3 + 1], vec[j3 + 2],
+          vec[k3], vec[k3 + 1], vec[k3 + 2],
+        )
+      : angle_hvp(
+          coords[i3], coords[i3 + 1], coords[i3 + 2],
+          coords[j3], coords[j3 + 1], coords[j3 + 2],
+          coords[k3], coords[k3 + 1], coords[k3 + 2],
+          ag.ka, ag.th0Deg, ag.cb, ag.isLin, ag.kbaIJ, ag.kbaKJ, ag.r0IJ, ag.r0KJ, ag.sbScale,
+          vec[i3], vec[i3 + 1], vec[i3 + 2],
+          vec[j3], vec[j3 + 1], vec[j3 + 2],
+          vec[k3], vec[k3 + 1], vec[k3 + 2],
+        );
+    hv[i3] += res[0]; hv[i3 + 1] += res[1]; hv[i3 + 2] += res[2];
+    hv[j3] += res[3]; hv[j3 + 1] += res[4]; hv[j3 + 2] += res[5];
+    hv[k3] += res[6]; hv[k3 + 1] += res[7]; hv[k3 + 2] += res[8];
+  }
+
+  for (let idx = 0; idx < topo.torsions.length; idx++) {
+    const t = topo.torsions[idx];
+    const i3 = 3 * t.i, j3 = 3 * t.j, k3 = 3 * t.k, l3 = 3 * t.l;
+    const res = torsion_hvp(
+      coords[i3], coords[i3 + 1], coords[i3 + 2],
+      coords[j3], coords[j3 + 1], coords[j3 + 2],
+      coords[k3], coords[k3 + 1], coords[k3 + 2],
+      coords[l3], coords[l3 + 1], coords[l3 + 2],
+      t.v1, t.v2, t.v3, t.v6,
+      vec[i3], vec[i3 + 1], vec[i3 + 2],
+      vec[j3], vec[j3 + 1], vec[j3 + 2],
+      vec[k3], vec[k3 + 1], vec[k3 + 2],
+      vec[l3], vec[l3 + 1], vec[l3 + 2],
+    );
+    hv[i3] += res[0]; hv[i3 + 1] += res[1]; hv[i3 + 2] += res[2];
+    hv[j3] += res[3]; hv[j3 + 1] += res[4]; hv[j3 + 2] += res[5];
+    hv[k3] += res[6]; hv[k3 + 1] += res[7]; hv[k3 + 2] += res[8];
+    hv[l3] += res[9]; hv[l3 + 1] += res[10]; hv[l3 + 2] += res[11];
+  }
+
+  for (let idx = 0; idx < topo.impropers.length; idx++) {
+    const o = topo.impropers[idx];
+    const i3 = 3 * o.i, j3 = 3 * o.j, k3 = 3 * o.k, l3 = 3 * o.l;
+    const res = oop_hvp(
+      coords[i3], coords[i3 + 1], coords[i3 + 2],
+      coords[j3], coords[j3 + 1], coords[j3 + 2],
+      coords[k3], coords[k3 + 1], coords[k3 + 2],
+      coords[l3], coords[l3 + 1], coords[l3 + 2],
+      o.koop,
+      vec[i3], vec[i3 + 1], vec[i3 + 2],
+      vec[j3], vec[j3 + 1], vec[j3 + 2],
+      vec[k3], vec[k3 + 1], vec[k3 + 2],
+      vec[l3], vec[l3 + 1], vec[l3 + 2],
+    );
+    hv[i3] += res[0]; hv[i3 + 1] += res[1]; hv[i3 + 2] += res[2];
+    hv[j3] += res[3]; hv[j3 + 1] += res[4]; hv[j3 + 2] += res[5];
+    hv[k3] += res[6]; hv[k3 + 1] += res[7]; hv[k3 + 2] += res[8];
+    hv[l3] += res[9]; hv[l3 + 1] += res[10]; hv[l3 + 2] += res[11];
+  }
+
+  for (let idx = 0; idx < topo.nonbondedPairs.length; idx++) {
+    const p = topo.nonbondedPairs[idx];
+    const i3 = 3 * p.i, k3 = 3 * p.k;
+    const dvx = vec[i3] - vec[k3], dvy = vec[i3 + 1] - vec[k3 + 1], dvz = vec[i3 + 2] - vec[k3 + 2];
+    const [vx, vy, vz] = vdw_hvp(
+      coords[i3], coords[i3 + 1], coords[i3 + 2],
+      coords[k3], coords[k3 + 1], coords[k3 + 2],
+      p.rStar, p.eps, p.vdwMode, softR,
+      dvx, dvy, dvz,
+    );
+    hv[i3] += vx; hv[i3 + 1] += vy; hv[i3 + 2] += vz;
+    hv[k3] -= vx; hv[k3 + 1] -= vy; hv[k3 + 2] -= vz;
+
+    if (Math.abs(p.qProd) > 1e-14) {
+      const [ex, ey, ez] = ele_hvp(
+        coords[i3], coords[i3 + 1], coords[i3 + 2],
+        coords[k3], coords[k3 + 1], coords[k3 + 2],
+        p.qProd, p.scale14, diel, p.delta, softR,
+        dvx, dvy, dvz,
+      );
+      hv[i3] += ex; hv[i3 + 1] += ey; hv[i3 + 2] += ez;
+      hv[k3] -= ex; hv[k3 + 1] -= ey; hv[k3 + 2] -= ez;
+    }
+  }
+
+  if (includeSolvation) {
+    const prePair = -1.0 * (1.0 - 1.0 / solventDielectric);
+    for (let idx = 0; idx < topo.gbPairs.length; idx++) {
+      const gp = topo.gbPairs[idx];
+      if (gp.isSelf || Math.abs(gp.qProd) < 1e-14) continue;
+      const i3 = 3 * gp.i, k3 = 3 * gp.k;
+      const [gx, gy, gz] = gb_pair_hvp(
+        coords[i3], coords[i3 + 1], coords[i3 + 2],
+        coords[k3], coords[k3 + 1], coords[k3 + 2],
+        gp.qProd, gp.riBorn, gp.rkBorn, prePair,
+        vec[i3] - vec[k3], vec[i3 + 1] - vec[k3 + 1], vec[i3 + 2] - vec[k3 + 2],
+      );
+      hv[i3] += gx; hv[i3 + 1] += gy; hv[i3 + 2] += gz;
+      hv[k3] -= gx; hv[k3 + 1] -= gy; hv[k3 + 2] -= gz;
+    }
+  }
+
+  if (includeSasa) {
+    const gamma = 0.0054, probe = 1.4, overlapCoeff = 0.12, sigScale = 0.72;
+    for (let i = 0; i < n; i++) {
+      const ri = topo.atoms[i].rvdw + probe;
+      const i3 = 3 * i;
+      for (let k = i + 1; k < n; k++) {
+        const rk = topo.atoms[k].rvdw + probe;
+        const wBurial = gamma * overlapCoeff * Math.PI * ri * rk;
+        const sig = sigScale * (ri + rk);
+        const invS2 = 1.0 / Math.max(1e-12, sig * sig);
+        const k3 = 3 * k;
+        const [sx, sy, sz] = sasa_pair_hvp(
+          coords[i3], coords[i3 + 1], coords[i3 + 2],
+          coords[k3], coords[k3 + 1], coords[k3 + 2],
+          wBurial, invS2,
+          vec[i3] - vec[k3], vec[i3 + 1] - vec[k3 + 1], vec[i3 + 2] - vec[k3 + 2],
+        );
+        hv[i3] += sx; hv[i3 + 1] += sy; hv[i3 + 2] += sz;
+        hv[k3] -= sx; hv[k3 + 1] -= sy; hv[k3 + 2] -= sz;
+      }
+    }
+  }
+
+  return hv;
+}
+
+export function evaluateAnalyticalHessian(topo, coords, opts = {}) {
+  const dim = topo.nAtoms * 3;
+  const H = new Float64Array(dim * dim);
+  const eCol = new Float64Array(dim);
+  for (let col = 0; col < dim; col++) {
+    eCol[col] = 1.0;
+    const hv = evaluateHessianVectorProduct(topo, coords, eCol, opts);
+    eCol[col] = 0.0;
+    for (let row = 0; row < dim; row++) {
+      H[row * dim + col] = hv[row];
+    }
+  }
+  return H;
+}
+
+function jacobiSymmetricEigen(matIn, m, maxSweeps = 80) {
+  const A = new Float64Array(matIn);
+  const V = new Float64Array(m * m);
+  for (let i = 0; i < m; i++) V[i * m + i] = 1.0;
+
+  for (let sweep = 0; sweep < maxSweeps; sweep++) {
+    let maxOff = 0.0;
+    for (let p = 0; p < m - 1; p++) {
+      for (let q = p + 1; q < m; q++) {
+        const a = Math.abs(A[p * m + q]);
+        if (a > maxOff) maxOff = a;
+      }
+    }
+    if (maxOff < 1e-13) break;
+    const thresh = sweep < 3 ? (0.2 * maxOff) : 0.0;
+
+    for (let p = 0; p < m - 1; p++) {
+      for (let q = p + 1; q < m; q++) {
+        const apq = A[p * m + q];
+        if (Math.abs(apq) <= Math.max(1e-15, thresh)) continue;
+        const app = A[p * m + p];
+        const aqq = A[q * m + q];
+        const tau = (aqq - app) / (2.0 * apq);
+        const t = tau >= 0.0 ? (1.0 / (tau + Math.hypot(1.0, tau))) : (-1.0 / (-tau + Math.hypot(1.0, tau)));
+        const c = 1.0 / Math.hypot(1.0, t);
+        const s = t * c;
+
+        A[p * m + p] = app - t * apq;
+        A[q * m + q] = aqq + t * apq;
+        A[p * m + q] = 0.0;
+        A[q * m + p] = 0.0;
+
+        for (let r = 0; r < m; r++) {
+          if (r === p || r === q) continue;
+          const arp = A[r * m + p];
+          const arq = A[r * m + q];
+          const npVal = c * arp - s * arq;
+          const nqVal = s * arp + c * arq;
+          A[r * m + p] = npVal; A[p * m + r] = npVal;
+          A[r * m + q] = nqVal; A[q * m + r] = nqVal;
+        }
+        for (let r = 0; r < m; r++) {
+          const vrp = V[r * m + p];
+          const vrq = V[r * m + q];
+          V[r * m + p] = c * vrp - s * vrq;
+          V[r * m + q] = s * vrp + c * vrq;
+        }
+      }
+    }
+  }
+
+  const order = Array.from({length: m}, (_, i) => i).sort((a, b) => A[a * m + a] - A[b * m + b]);
+  const values = new Float64Array(m);
+  const vectors = new Float64Array(m * m); // column k stored at vectors[row * m + k]
+  for (let k = 0; k < m; k++) {
+    const srcCol = order[k];
+    values[k] = A[srcCol * m + srcCol];
+    for (let r = 0; r < m; r++) vectors[r * m + k] = V[r * m + srcCol];
+  }
+  return {values, vectors};
+}
+
+export function computeVibrationalSpectrum(topo, coords, opts = {}) {
+  const n = topo.nAtoms;
+  const dim = 3 * n;
+  const wnConv = Math.sqrt(4184.0 * 1e23) / (2.0 * Math.PI * 2.99792458e10);
+  const eAngToDebye = 4.80320471257;
+  const irKmMolPerDebye2 = 42.25608;
+
+  const H = evaluateAnalyticalHessian(topo, coords, opts);
+  let maxAsym = 0.0;
+  for (let r = 0; r < dim; r++) {
+    for (let c = r + 1; c < dim; c++) {
+      maxAsym = Math.max(maxAsym, Math.abs(H[r * dim + c] - H[c * dim + r]));
+    }
+  }
+
+  const masses = topo.atoms.map(a => a.mass);
+  const sqrtM = masses.map(m => Math.sqrt(m));
+  const invSqrtM3 = new Float64Array(dim);
+  for (let i = 0; i < n; i++) {
+    const v = 1.0 / sqrtM[i];
+    invSqrtM3[3 * i] = v; invSqrtM3[3 * i + 1] = v; invSqrtM3[3 * i + 2] = v;
+  }
+
+  const Hmw = new Float64Array(dim * dim);
+  for (let r = 0; r < dim; r++) {
+    for (let c = 0; c < dim; c++) {
+      Hmw[r * dim + c] = 0.5 * (H[r * dim + c] + H[c * dim + r]) * invSqrtM3[r] * invSqrtM3[c];
+    }
+  }
+
+  // Center of mass + principal inertia tensor for linearity & Eckart basis
+  let totM = 0.0, cx = 0.0, cy = 0.0, cz = 0.0;
+  for (let i = 0; i < n; i++) {
+    const m = masses[i];
+    totM += m;
+    cx += m * coords[3 * i]; cy += m * coords[3 * i + 1]; cz += m * coords[3 * i + 2];
+  }
+  cx /= totM; cy /= totM; cz /= totM;
+
+  const Imat = new Float64Array(9);
+  for (let i = 0; i < n; i++) {
+    const m = masses[i];
+    const rx = coords[3 * i] - cx, ry = coords[3 * i + 1] - cy, rz = coords[3 * i + 2] - cz;
+    const r2 = rx * rx + ry * ry + rz * rz;
+    Imat[0] += m * (r2 - rx * rx); Imat[1] -= m * rx * ry;        Imat[2] -= m * rx * rz;
+    Imat[3] -= m * ry * rx;        Imat[4] += m * (r2 - ry * ry); Imat[5] -= m * ry * rz;
+    Imat[6] -= m * rz * rx;        Imat[7] -= m * rz * ry;        Imat[8] += m * (r2 - rz * rz);
+  }
+  const eigI = jacobiSymmetricEigen(Imat, 3);
+  const isLinear = n > 1 && eigI.values[0] < 1e-4 && eigI.values[2] > 1e-4;
+
+  // Build orthonormal Eckart D_tr_rot via twice-reorthogonalized Modified Gram-Schmidt
+  const trBasis = [];
+  for (let alpha = 0; alpha < 3; alpha++) {
+    const v = new Float64Array(dim);
+    for (let i = 0; i < n; i++) v[3 * i + alpha] = sqrtM[i];
+    trBasis.push(v);
+  }
+  if (n > 1) {
+    for (let ax = 0; ax < 3; ax++) {
+      if (eigI.values[ax] < 1e-5) continue;
+      const ux = eigI.vectors[0 * 3 + ax], uy = eigI.vectors[1 * 3 + ax], uz = eigI.vectors[2 * 3 + ax];
+      const v = new Float64Array(dim);
+      for (let i = 0; i < n; i++) {
+        const rx = coords[3 * i] - cx, ry = coords[3 * i + 1] - cy, rz = coords[3 * i + 2] - cz;
+        v[3 * i]     = (uy * rz - uz * ry) * sqrtM[i];
+        v[3 * i + 1] = (uz * rx - ux * rz) * sqrtM[i];
+        v[3 * i + 2] = (ux * ry - uy * rx) * sqrtM[i];
+      }
+      trBasis.push(v);
+    }
+  }
+
+  const D = [];
+  for (const cand of trBasis) {
+    const w = new Float64Array(cand);
+    for (let pass = 0; pass < 2; pass++) {
+      for (const b of D) {
+        let dot = 0.0;
+        for (let j = 0; j < dim; j++) dot += w[j] * b[j];
+        for (let j = 0; j < dim; j++) w[j] -= dot * b[j];
+      }
+    }
+    let norm = 0.0;
+    for (let j = 0; j < dim; j++) norm += w[j] * w[j];
+    norm = Math.sqrt(norm);
+    if (norm > 1e-7) {
+      for (let j = 0; j < dim; j++) w[j] /= norm;
+      D.push(w);
+    }
+  }
+  const nTrRot = D.length;
+
+  // Complete D to full orthonormal basis [D, B_int]
+  const Bint = [];
+  for (let eIdx = 0; eIdx < dim && D.length + Bint.length < dim; eIdx++) {
+    const w = new Float64Array(dim);
+    w[eIdx] = 1.0;
+    for (let pass = 0; pass < 2; pass++) {
+      for (const b of D) {
+        let dot = 0.0;
+        for (let j = 0; j < dim; j++) dot += w[j] * b[j];
+        for (let j = 0; j < dim; j++) w[j] -= dot * b[j];
+      }
+      for (const b of Bint) {
+        let dot = 0.0;
+        for (let j = 0; j < dim; j++) dot += w[j] * b[j];
+        for (let j = 0; j < dim; j++) w[j] -= dot * b[j];
+      }
+    }
+    let norm = 0.0;
+    for (let j = 0; j < dim; j++) norm += w[j] * w[j];
+    norm = Math.sqrt(norm);
+    if (norm > 1e-7) {
+      for (let j = 0; j < dim; j++) w[j] /= norm;
+      Bint.push(w);
+    }
+  }
+
+  const rawEig = jacobiSymmetricEigen(Hmw, dim);
+  const eigToCm1 = lam => (Math.abs(lam) > 1e-24 ? Math.sign(lam) * wnConv * Math.sqrt(Math.abs(lam)) : 0.0);
+  const rawWns = Array.from(rawEig.values, eigToCm1);
+  const rawAcoustic = [...rawWns].sort((a, b) => Math.abs(a) - Math.abs(b)).slice(0, nTrRot).sort((a, b) => a - b);
+
+  const dInt = Bint.length;
+  const Hint = new Float64Array(dInt * dInt);
+  for (let a = 0; a < dInt; a++) {
+    const ba = Bint[a];
+    const hba = new Float64Array(dim);
+    for (let r = 0; r < dim; r++) {
+      let s = 0.0;
+      for (let c = 0; c < dim; c++) s += Hmw[r * dim + c] * ba[c];
+      hba[r] = s;
+    }
+    for (let b = a; b < dInt; b++) {
+      const bb = Bint[b];
+      let dot = 0.0;
+      for (let r = 0; r < dim; r++) dot += bb[r] * hba[r];
+      Hint[a * dInt + b] = dot;
+      Hint[b * dInt + a] = dot;
+    }
+  }
+
+  const intEig = dInt > 0 ? jacobiSymmetricEigen(Hint, dInt) : {values: new Float64Array(0), vectors: new Float64Array(0)};
+  const wavenumbers = new Float64Array(dInt);
+  const irIntensities = new Float64Array(dInt);
+
+  for (let k = 0; k < dInt; k++) {
+    wavenumbers[k] = eigToCm1(intEig.values[k]);
+    const eMw = new Float64Array(dim);
+    for (let a = 0; a < dInt; a++) {
+      const coeff = intEig.vectors[a * dInt + k];
+      const ba = Bint[a];
+      for (let j = 0; j < dim; j++) eMw[j] += coeff * ba[j];
+    }
+    let dmx = 0.0, dmy = 0.0, dmz = 0.0;
+    for (let i = 0; i < n; i++) {
+      const qOverSm = topo.atoms[i].charge / sqrtM[i];
+      dmx += qOverSm * eMw[3 * i];
+      dmy += qOverSm * eMw[3 * i + 1];
+      dmz += qOverSm * eMw[3 * i + 2];
+    }
+    dmx *= eAngToDebye; dmy *= eAngToDebye; dmz *= eAngToDebye;
+    irIntensities[k] = irKmMolPerDebye2 * (dmx * dmx + dmy * dmy + dmz * dmz);
+  }
+
+  return {
+    isLinear,
+    nTrRot,
+    nInternalModes: dInt,
+    hessianMaxAsymmetry: maxAsym,
+    rawAcousticWavenumbersCm1: rawAcoustic,
+    maxAbsAcousticCm1: rawAcoustic.reduce((m, x) => Math.max(m, Math.abs(x)), 0.0),
+    wavenumbersCm1: Array.from(wavenumbers),
+    irIntensitiesKmMol: Array.from(irIntensities),
+  };
+}
+
+export function evaluateAlchemicalEnergyForces(topo, coords, alchemicalAtoms, opts = {}) {
+  const n = topo.nAtoms;
+  const alchSet = new Set(alchemicalAtoms);
+  const lamElec = opts.lamElec ?? 1.0;
+  const lamVdw = opts.lamVdw ?? 1.0;
+  const alphaSc = opts.alphaSc ?? 0.5;
+  const betaSc = opts.betaSc ?? 0.5;
+  const diel = opts.diel ?? 1.0;
+  const forces = new Float64Array(n * 3);
+
+  let eBond = 0.0, eAngle = 0.0, eTorsion = 0.0, eImproper = 0.0, eVdw = 0.0, eEle = 0.0;
+  let duDlamVdw = 0.0, duDlamElec = 0.0;
+
+  for (const b of topo.bonds) {
+    const i3 = 3 * b.i, j3 = 3 * b.j;
+    const [e, gx, gy, gz] = bond_eg(coords[i3], coords[i3 + 1], coords[i3 + 2], coords[j3], coords[j3 + 1], coords[j3 + 2], b.kb, b.r0, b.cs);
+    eBond += e;
+    forces[i3] -= gx; forces[i3 + 1] -= gy; forces[i3 + 2] -= gz;
+    forces[j3] += gx; forces[j3 + 1] += gy; forces[j3 + 2] += gz;
+  }
+  for (const ag of topo.angles) {
+    const i3 = 3 * ag.i, j3 = 3 * ag.j, k3 = 3 * ag.k;
+    const res = ag.mode === 'uff'
+      ? uff_angle_eg(coords[i3], coords[i3 + 1], coords[i3 + 2], coords[j3], coords[j3 + 1], coords[j3 + 2], coords[k3], coords[k3 + 1], coords[k3 + 2], ag.ka, ag.c0, ag.c1, ag.c2, ag.c3, ag.c4)
+      : angle_eg(coords[i3], coords[i3 + 1], coords[i3 + 2], coords[j3], coords[j3 + 1], coords[j3 + 2], coords[k3], coords[k3 + 1], coords[k3 + 2], ag.ka, ag.th0Deg, ag.cb, ag.isLin, ag.kbaIJ, ag.kbaKJ, ag.r0IJ, ag.r0KJ, ag.sbScale);
+    eAngle += res[0];
+    forces[i3] -= res[1]; forces[i3 + 1] -= res[2]; forces[i3 + 2] -= res[3];
+    forces[j3] -= res[4]; forces[j3 + 1] -= res[5]; forces[j3 + 2] -= res[6];
+    forces[k3] -= res[7]; forces[k3 + 1] -= res[8]; forces[k3 + 2] -= res[9];
+  }
+  for (const t of topo.torsions) {
+    const i3 = 3 * t.i, j3 = 3 * t.j, k3 = 3 * t.k, l3 = 3 * t.l;
+    const res = torsion_eg(coords[i3], coords[i3 + 1], coords[i3 + 2], coords[j3], coords[j3 + 1], coords[j3 + 2], coords[k3], coords[k3 + 1], coords[k3 + 2], coords[l3], coords[l3 + 1], coords[l3 + 2], t.v1, t.v2, t.v3, t.v6);
+    eTorsion += res[0];
+    forces[i3] -= res[1];  forces[i3 + 1] -= res[2];  forces[i3 + 2] -= res[3];
+    forces[j3] -= res[4];  forces[j3 + 1] -= res[5];  forces[j3 + 2] -= res[6];
+    forces[k3] -= res[7];  forces[k3 + 1] -= res[8];  forces[k3 + 2] -= res[9];
+    forces[l3] -= res[10]; forces[l3 + 1] -= res[11]; forces[l3 + 2] -= res[12];
+  }
+  for (const o of topo.impropers) {
+    const i3 = 3 * o.i, j3 = 3 * o.j, k3 = 3 * o.k, l3 = 3 * o.l;
+    const res = oop_eg(coords[i3], coords[i3 + 1], coords[i3 + 2], coords[j3], coords[j3 + 1], coords[j3 + 2], coords[k3], coords[k3 + 1], coords[k3 + 2], coords[l3], coords[l3 + 1], coords[l3 + 2], o.koop);
+    eImproper += res[0];
+    forces[i3] -= res[1];  forces[i3 + 1] -= res[2];  forces[i3 + 2] -= res[3];
+    forces[j3] -= res[4];  forces[j3 + 1] -= res[5];  forces[j3 + 2] -= res[6];
+    forces[k3] -= res[7];  forces[k3 + 1] -= res[8];  forces[k3 + 2] -= res[9];
+    forces[l3] -= res[10]; forces[l3 + 1] -= res[11]; forces[l3 + 2] -= res[12];
+  }
+
+  for (const p of topo.nonbondedPairs) {
+    const i3 = 3 * p.i, k3 = 3 * p.k;
+    if (alchSet.has(p.i) || alchSet.has(p.k)) {
+      const [ev, vgx, vgy, vgz, dlv] = alchem_vdw_eg(coords[i3], coords[i3 + 1], coords[i3 + 2], coords[k3], coords[k3 + 1], coords[k3 + 2], p.rStar, p.eps, p.vdwMode, lamVdw, alphaSc);
+      eVdw += ev; duDlamVdw += dlv;
+      forces[i3] -= vgx; forces[i3 + 1] -= vgy; forces[i3 + 2] -= vgz;
+      forces[k3] += vgx; forces[k3 + 1] += vgy; forces[k3 + 2] += vgz;
+
+      if (Math.abs(p.qProd) > 1e-14) {
+        const [ee, egx, egy, egz, dle] = alchem_ele_eg(coords[i3], coords[i3 + 1], coords[i3 + 2], coords[k3], coords[k3 + 1], coords[k3 + 2], p.qProd, p.scale14, diel, p.delta, lamElec, betaSc);
+        eEle += ee; duDlamElec += dle;
+        forces[i3] -= egx; forces[i3 + 1] -= egy; forces[i3 + 2] -= egz;
+        forces[k3] += egx; forces[k3 + 1] += egy; forces[k3 + 2] += egz;
+      }
+    } else {
+      const [ev, vgx, vgy, vgz] = vdw_eg(coords[i3], coords[i3 + 1], coords[i3 + 2], coords[k3], coords[k3 + 1], coords[k3 + 2], p.rStar, p.eps, p.vdwMode, 0.0);
+      eVdw += ev;
+      forces[i3] -= vgx; forces[i3 + 1] -= vgy; forces[i3 + 2] -= vgz;
+      forces[k3] += vgx; forces[k3 + 1] += vgy; forces[k3 + 2] += vgz;
+
+      if (Math.abs(p.qProd) > 1e-14) {
+        const [ee, egx, egy, egz] = ele_eg(coords[i3], coords[i3 + 1], coords[i3 + 2], coords[k3], coords[k3 + 1], coords[k3 + 2], p.qProd, p.scale14, diel, p.delta, 0.0);
+        eEle += ee;
+        forces[i3] -= egx; forces[i3 + 1] -= egy; forces[i3 + 2] -= egz;
+        forces[k3] += egx; forces[k3 + 1] += egy; forces[k3 + 2] += egz;
+      }
+    }
+  }
+
+  return {
+    total: eBond + eAngle + eTorsion + eImproper + eVdw + eEle,
+    bond: eBond,
+    angle: eAngle,
+    torsion: eTorsion,
+    improper: eImproper,
+    vdw: eVdw,
+    electrostatic: eEle,
+    duDlamElec,
+    duDlamVdw,
+    forces,
   };
 }

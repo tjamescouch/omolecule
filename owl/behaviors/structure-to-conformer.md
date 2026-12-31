@@ -1,18 +1,19 @@
 # structure-to-conformer
 
-interactive loop from entering or editing a chemical structure to inspecting its relaxed 3d conformer ensemble and live atomic forces.
+end-to-end flow from entering a chemical structure to inspecting its relaxed 3d conformer ensemble, atomic forces, and vibrational spectrum.
 
 ## flow
 
-1. user selects a benchmark molecule preset, opens a `#mol=` share link, pastes a `SMILES` or `SDF` record (with optional pocket `PDB`), or edits a functional group.
-2. [structure-codec](../components/structure-codec.md) parses the molecular graph, validates valences and stereocenters, assigns force-field atom types and partial charges, updates the accessible 2d chemical diagram, and embeds an initial 3d geometry.
-3. background worker evaluates the initial potential energy breakdown and exact symbolic cartesian forces via [potential-energy](../components/potential-energy.md), rendering force vectors and high-strain bond or torsion highlights immediately.
-4. starting single-conformer relaxation or parallel ensemble search dispatches `L-BFGS` minimization on cpu or up to `4,096` concurrent torsional conformer or pocket-pose relaxations on webgpu via [relaxation-and-dynamics](../components/relaxation-and-dynamics.md) and [pocket-scoring](../components/pocket-scoring.md).
-5. top conformers and energy outliers are certified in float64, deduplicated by symmetry-aware heavy-atom `RMSD < 0.25 A`, and ranked by Boltzmann population at `298.15 K`.
-6. user hovers, clicks, or tabs across atoms, bonds, or rotatable dihedrals—or drags an atom interactively in 3d—in [molecular-workbench](../components/molecular-workbench.md) to inspect bond lengths, dihedral angles, per-atom strain, pocket contacts, and torsion barriers on the trace scope.
+1. user selects one of the `10` benchmark presets, opens a `#mol=` share URL, or inputs a `SMILES`, `SDF` (`V2000`/`V3000`), or `XYZ` structure (with optional cropped `PDB` receptor pocket).
+2. [structure-codec](../components/structure-codec.md) parses the chemical graph, validates valences and supported elements, assigns `UFF` + Gasteiger-Marsili (`PEOE`) or `MMFF94` parameters, preserves `@`/`@@` and `E`/`Z` stereocenters, updates the 2d ARIA diagram, and embeds initial 3d coordinates.
+3. [potential-energy](../components/potential-energy.md) evaluates the initial per-term energy breakdown and symbolic cartesian forces (`-∇_X E`), highlighting high-strain bonds and force vectors immediately.
+4. [relaxation-and-dynamics](../components/relaxation-and-dynamics.md) relaxes a single conformer via `L-BFGS` or launches up to `4,096` parallel torsion-seeded conformer or [pocket-scoring](../components/pocket-scoring.md) pose trials on WebGPU (with automatic float64 CPU worker fallback).
+5. top conformers and energy outliers are re-evaluated in float64, deduplicated by symmetry-aware heavy-atom Kabsch `RMSD < 0.25 Å`, and ranked by Boltzmann weight at `298.15 K`.
+6. at any stationary minimum or `P-RFO` saddle point, [quantum-and-spectroscopy](../components/quantum-and-spectroscopy.md) evaluates the analytical `3N x 3N` Hessian to report Eckart-projected harmonic `IR` wavenumbers (`cm^-1`), dipole intensities (`km/mol`), and quasi-`RRHO` Gibbs free energy `G(T)`.
+7. user probes atoms, bonds, or rotatable torsions across the synchronized 2d/3d views in [molecular-workbench](../components/molecular-workbench.md) or exports a multi-record `V2000` `SDF` or `#mol=` share link.
 
 ## failure modes
 
-- invalid `SMILES`, broken valence, or unparameterized element: codec refuses the input by naming the exact atom index, element, and rule violated while keeping the previous valid molecule on screen.
-- severe initial 3d steric overlap (`r_ij < 0.2 A`): minimizer activates soft-core distance clamping and step-size capping during the first 20 steps before switching to exact repulsive potentials so forces never overflow to `NaN`.
-- webgpu unavailable in browser: workbench falls back automatically to multi-conformer float64 cpu worker execution and reports cpu compute mode in the status bar.
+- invalid `SMILES` syntax, unclosed ring, broken valence, or unsupported element: [structure-codec](../components/structure-codec.md) raises `MoleculeRefusalError` naming the exact atom index, element symbol, and violated rule while keeping the previous valid molecule active in the UI.
+- severe initial 3d steric overlap (`r_ij < 0.8 Å`): `L-BFGS` runs a 20-step soft-core clash-relief schedule (`soft_r` ramped from `0.65 Å` to `0.0 Å` with `0.08 Å` displacement caps) before switching to exact potentials so forces never overflow to `NaN`.
+- WebGPU adapter unavailable in the host browser: `viewer/gpu_ensemble.mjs` falls back seamlessly to float64 Web Worker conformer sampling and reports the active CPU backend.

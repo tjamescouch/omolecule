@@ -1,35 +1,37 @@
 # structure-codec
 
-chemical graph, biopolymer, macrocycle, metalloprotein, and periodic crystal parser, valence/protonation/tautomer perceiver, force-field parameterizer, and 3d coordinate serializer running identically in the reference cli and the browser.
+chemical graph parser, valence and stereocenter perceiver, force-field parameterizer, 3d coordinate embedder, and serializer running with matching semantics in python and the browser.
 
 ## state
 
-- molecular graph: elements, isotopes, formal charges, hybridizations, aromaticity & Hückel ring systems, CIP tetrahedral (`R`/`S`), axial/atropisomeric (`M`/`P`), and alkene (`E`/`Z`) stereocenters, and bond orders
-- biopolymer & crystal hierarchy: chains, residue numbers, insertion codes, disulfide/covalent cross-links, cofactors, crystallographic waters, space-group symmetry operators, and triclinic `3 x 3` unit-cell parameters `(a, b, c, α, β, γ)`
-- rotatable dihedral bond indices, ring-pucker coordinates (Cremer-Pople), and rigid ring or amide fragment partitions
-- 3d coordinate frames in angstroms with per-conformer energy, free-energy, and Boltzmann weight metadata
+- molecular graph: elements, atomic numbers, atomic masses (`amu`), formal charges (`e`), hybridizations (`s`, `sp`, `sp2`, `sp3`, `aromatic`), small ring systems, tetrahedral (`@` / `@@`, `R`/`S`) chiral centers, directional (`/` / `\`, `E`/`Z`) alkene stereobonds, and bond orders
+- cropped receptor pocket records: atom names, residue names and sequence numbers, chain identifiers, coordinates (`Å`), residue partial charges, van der Waals parameters, and backbone vs side-chain flags
+- rotatable dihedral bond definitions with downstream moving-atom partitions
+- 3d coordinate frames (`Å`) with per-conformer energy (`kcal/mol`), relative energy `ΔE`, and Boltzmann population metadata
 
 ## capabilities
 
-- parse standard `SDF` / `MOL` (`V2000` and `V3000`), `XYZ`, cropped `PDB` pocket subsets, and canonical `SMILES` strings into typed molecular graphs
-- parse full multi-chain experimental `mmCIF` / `PDBx`, `MOL2`, periodic crystallographic `CIF` / `POSCAR`, and macromolecular `FASTA` / `HELM` peptide-macrocycle sequences with alternate-location (`altLoc`) occupancy resolution and biological-assembly expansion [not-implemented: `V2000`/`V3000` `SDF`, `XYZ`, cropped `PDB`, and `SMILES` are parsed today; full `mmCIF`, `MOL2`, crystallographic `CIF`, and `HELM` biopolymer codecs are not yet built]
-- assign Universal Force Field (`UFF`) atom types and Gasteiger-Marsili partial charges natively from raw chemical graphs, and evaluate full Merck Molecular Force Field (`MMFF94`) topologies with exact parity against `RDKit` [partial: zero-backend `UFF` typing with Gasteiger-Marsili charges and pre-typed `MMFF94` topology evaluation are implemented; standalone in-browser `MMFF94` SMARTS ring and aromaticity perception without pre-typed parameters is deferred]
-- assign direct chemical-perception `SMIRNOFF` (`OpenFF Sage 2.x`), `AMBER ff19SB` protein, `TIP3P`/`OPC` water, and `AM1-BCC` / graph-equilibrated bond-charge-increment electrostatics completely zero-backend in the browser [not-implemented: `UFF` and `MMFF94` parameterizations are implemented; zero-backend `OpenFF SMIRNOFF` and `AMBER ff19SB` biopolymer parameterizers are not yet built]
-- enumerate physiological microspecies (`pH 2..12`), Henderson-Hasselbalch micro-`pKa` states, keto-enol/prototropic tautomers, and tetrahedral nitrogen inversions ranked by aqueous solvation + tight-binding free energy [not-implemented: input protonation and formal charges are preserved verbatim today; automated microspecies/tautomer enumeration is not yet built]
-- extend covalent, SMARTS torsional, and coordination force-field library coverage beyond core organic, halogen, and main-group elements (`H`, `B`, `C`, `N`, `O`, `F`, `Si`, `P`, `S`, `Cl`, `Br`, `I`, and alkali/alkaline-earth/zinc ions) to organometallics, transition-metal warheads (`Fe`, `Cu`, `Pt`, `Ru`, `Pd`), hypervalent chalcogens, boronic acids, and macrocyclic covalent modifiers [not-implemented: parameter tables currently cover core organic/main-group `UFF` types and `MMFF94` organic topologies; out-of-library elements and coordination states are refused by name]
-- embed initial 3d coordinates from 2d graphs or `SMILES` via distance-geometry bounds smoothing, ring-closure ETKDG-style torsion preferences, and chiral volume constraints
-- export relaxed conformers, trajectories, and ligand-receptor complexes as multi-record `SDF`, `PDB`, `mmCIF`, compressed binary trajectory frames, and shareable `#mol=` url fragments [partial: multi-record `V2000` `SDF` and `#mol=` url fragment export are implemented; full ligand-receptor complex `PDB`/`mmCIF` and binary trajectory exports are deferred]
+- parse `SMILES`, `SDF` / `MOL` (`V2000` and `V3000`), `XYZ`, pre-typed topology `JSON`, `#mol=` url share fragments, and cropped `PDB` receptor pockets into typed molecular topologies
+- parse full multi-chain `mmCIF` / `PDBx`, `MOL2`, periodic crystallographic `CIF` / `POSCAR`, and `FASTA` / `HELM` biopolymer sequences [not-implemented: `SMILES`, `V2000`/`V3000` `SDF`, `XYZ`, and cropped `PDB` are parsed today; `mmCIF`, `MOL2`, periodic `CIF`, and `HELM` parsers are not yet built]
+- assign Universal Force Field (`UFF`) atom types, bond/angle/torsion/improper parameters, and permutation-invariant Gasteiger-Marsili (`PEOE`) partial charges natively from raw chemical graphs, and evaluate full Merck Molecular Force Field (`MMFF94`) parameter bundles with exact parity against `RDKit` [partial: native zero-backend `UFF` + `PEOE` parameterization and pre-typed `MMFF94` topology evaluation are implemented; standalone SMARTS-driven `MMFF94` atom typing without pre-typed bundles is deferred]
+- assign `OpenFF SMIRNOFF`, `AMBER ff19SB`, and `AM1-BCC` partial charges natively in the browser [not-implemented: `UFF` and `MMFF94` are implemented; `SMIRNOFF` and `AMBER ff19SB` parameterizers are not yet built]
+- enumerate pH-dependent protonation microspecies and prototropic tautomers [not-implemented: input protonation states and formal charges are preserved verbatim today]
+- cover core organic, halogen, main-group, and bio-inorganic elements (`H`, `B`, `C`, `N`, `O`, `F`, `Na`, `Mg`, `Si`, `P`, `S`, `Cl`, `K`, `Ca`, `Zn`, `Br`, `I`) and refuse out-of-library transition metals or hypervalent states explicitly by name
+- embed deterministic 3d coordinates from 2d graphs or `SMILES` via Floyd-Warshall distance-bounds smoothing, metric-matrix spectral embedding, `sp2` planarity restraints, and signed chiral volume plus `1-4` `E`/`Z` distance bounds
+- export relaxed conformers and ensembles as multi-record `V2000` `SDF` text and URL-safe `#mol=` share fragments [partial: `V2000` `SDF` and `#mol=` exports are implemented; full complex `mmCIF` and binary trajectory exports are deferred]
 
 ## interfaces
 
 exposes:
-- typed topology bundles ready for scalar float64 cpu or batched float32 webgpu evaluation
-- named refusal diagnostics identifying the atom index, residue, element symbol, and valence or typing rule violated
+- `parse_smiles`, `parse_sdf`, `parse_xyz`, `parse_structure`, `from_topology_json`, `write_sdf`, `encode_mol_hash`, and `decode_mol_hash` in `src/omolecule.py` (with matching ES module exports in `viewer/codec.mjs`)
+- `parse_pocket_pdb` in `src/pocket.py` and `parsePocketPDB` in `viewer/codec.mjs`
+- `MoleculeRefusalError` carrying `atom_index` (`atomIndex`), `element`, and `rule` diagnostics
 
 depends on:
-- embedded force-field parameter tables (`UFF`, `MMFF94`, and planned `OpenFF`/`AMBER`) for supported organic, biopolymer, and bio-inorganic atom types
+- embedded `ELEMENTS` and `UFF_TYPES` physical parameter tables
 
 ## invariants
 
-- parameter assignment is invariant to input atom numbering: permuting atom order in an `SDF` record permutes force vectors identically and preserves total energy within `1e-11 kcal/mol`
-- tetrahedral (`R`/`S`) and double-bond (`E`/`Z`) stereochemistry declared in input `SDF` or `SMILES` is preserved across initial 3d embedding
+- parameter assignment and Gasteiger-Marsili partial charges are invariant to input atom and bond ordering: permuting atom order in an `SDF` record permutes partial charges (`< 1e-14 e`) and force vectors (`< 1e-11 kcal/(mol·Å)`) identically while preserving total energy within `1e-11 kcal/mol`
+- net Gasteiger-Marsili partial charge equals the sum of formal charges within `1e-10 e` across neutral, cationic, anionic, and zwitterionic molecules
+- tetrahedral (`@` vs `@@`) signed chiral volumes and double-bond (`/` vs `\`, `E` vs `Z`) dihedrals declared in `SMILES` retain their stereochemical configuration across both initial 3d embedding and full `L-BFGS` minimization

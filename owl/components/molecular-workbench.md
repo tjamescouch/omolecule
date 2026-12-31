@@ -1,31 +1,32 @@
 # molecular-workbench
 
-zero-backend browser instrument pairing an interactive 3d raymarched molecular/orbital/pocket viewport, a keyboard-accessible 2d chemical graph and R-group sketcher, a multi-channel spectral & thermodynamic phosphor scope, and a WebXR spatial drug-design deck.
+zero-backend browser instrument pairing an interactive 3d molecular and receptor-pocket viewport, a keyboard-accessible 2d chemical diagram, and a multi-mode energy, torsion, ensemble, and dynamics phosphor scope.
 
 ## state
 
-- canonical molecular input (`SMILES`, `SDF`, `PDB`, or `mmCIF`, plus optional target/anti-target pockets and congeneric series table) as sole source of truth
-- active conformer, pose, normal-mode, or alchemical `λ` window index; hovered or focused atom, bond, angle, dihedral, residue, water, or spectral peak selection; and live camera/VR state
-- streaming minimization, torsion-scan, 2d Ramachandran/metadynamics free-energy landscape, `4,096`-conformer Boltzmann histogram, `NVE`/`NVT`/`NPT` dynamics, alchemical `ΔΔG` perturbation network, and simulated `IR`/`Raman`/`NMR` spectral traces
+- canonical structure input (`SMILES`, `SDF`, `XYZ`, or topology `JSON`, plus optional cropped `PDB` pocket and flexible residue selection) and `#mol=` URL hash state
+- active conformer or docked pose index, hovered or selected atom/bond/ring/torsion index, 3d camera and steered-drag anchor state, and active simulation mode (`relax`, `ensemble`, `torsion scan`, `NVE`/`NVT` dynamics, or `pocket docking`)
+- live telemetry streams: per-term energies, `max ||F||`, `1d` torsion barrier profiles, `4,096`-trial Boltzmann conformer histograms, `NVE`/`NVT` energy and temperature traces, and per-residue pocket contact attributions
 
 ## capabilities
 
-- render 3d ball-and-stick, licorice, van der Waals sphere, cartoon/ribbon secondary structure, pocket surface, atomic force vectors, and noncovalent contact dashes (hydrogen bonds, steric clashes, salt bridges) on a monochrome bench canvas [partial: ball-and-stick, licorice, van der Waals spheres, pocket surfaces, force vectors, and contact dashes are implemented; spline protein ribbon/cartoon rendering for full `mmCIF` receptors is deferred]
-- raymarch real-time translucent 3d volumetric `HOMO`/`LUMO` phase lobes, `0.001 e/bohr^3` molecular electrostatic potential (`ESP`) surfaces, Fukui reactivity clouds, cryo-EM / `2mFo-DFc` electron-density meshes, and `IFST` active-site hydration thermodynamics spheres on WebGPU/WebGL2 [not-implemented: geometric pocket/atom rendering is implemented; GPU volumetric orbital, `ESP`, and electron-density isosurface raymarching is not yet built]
-- render a synchronized 2d skeletal chemical diagram and interactive medicinal-chemistry R-group editor where every atom, bond, ring, and rotatable torsion is a keyboard-focusable element with complete aria roles, labels, and polite live status announcements [partial: synchronized ARIA 2d chemical diagram is implemented; point-and-click 2d ring/atom/R-group drawing canvas mutating the live 3d simulation in place is deferred]
-- probe bilaterally across the 2d diagram, 3d structure, sequence strip, and spectral scope: hovering or tabbing over an atom, bond, dihedral, or `IR`/`NMR` peak highlights all views simultaneously, opens a telemetry card (`element`, `type`, `partial charge`, `bond length A`, `dihedral deg`, `strain kcal/mol`, `||F||`), and animates the corresponding vibrational eigenmode or torsion coordinate
-- drag an atom in 3d for interactive desktop steered mechanics—or step into **WebXR stereoscopic `immersive-vr` hand-tracking mode** to reach into a room-scale active site with both hands, physically twist torsions, feel steric/electrostatic resistance through visual force-field halos and controller haptics, and dock a ligand into `ARG120`/`SER530` by hand while background WebGPU workers relax surrounding side chains at `60 FPS` [partial: desktop 3d steered atom dragging and dihedral wheel scrubbing are implemented; WebXR stereoscopic hand-tracked molecular manipulation is not yet built]
-- plot calibrated convergence curves (`E` and `max ||F||` vs step), `0..360 deg` torsion energy profiles, 2d Ramachandran / `OPES` free-energy contour heatmaps, `NVE`/`NVT` thermal energy traces, `4,096`-conformer Boltzmann histograms, congeneric `FEP` perturbation graphs with cycle-closure badges, and interactive `IR`/`Raman`/`1H`/`13C` `NMR` spectra [partial: convergence curves, 1d torsion profiles, dynamics traces, and 4,096-conformer Boltzmann histograms are implemented; 2d free-energy contour maps, `FEP` network graphs, and `IR`/`NMR` spectral scopes are not yet built]
+- render 3d ball-and-stick, licorice, van der Waals sphere, receptor pocket surface, atomic force vectors, and noncovalent contact dashes (hydrogen bonds, steric clashes, electrostatic contacts) on a monochrome bench canvas [partial: all ligand, force, contact, and cropped-pocket representations are implemented; full-protein spline ribbon/cartoon rendering for multi-chain `mmCIF` receptors is deferred]
+- raymarch volumetric `HOMO`/`LUMO`, `ESP`, and cryo-EM electron-density isosurfaces on WebGPU/WebGL2 [not-implemented: geometric atom and pocket rendering is active today; volumetric orbital and density raymarching is not yet built]
+- render a synchronized 2d skeletal chemical diagram (`viewer/diagram2d.mjs`) where every `[data-atom]`, `[data-bond]`, `[data-ring]`, and `[data-torsion]` node is keyboard-focusable (`role="button"`, `tabindex="0"`, `aria-label`, `aria-pressed`) with an `aria-live="polite"` status region [partial: accessible synchronized 2d diagram is implemented; interactive 2d bond/ring drawing sketcher is deferred]
+- probe bilaterally across the 2d diagram and 3d viewport so hovering, clicking, or tabbing any atom, bond, or rotatable dihedral highlights both views simultaneously and displays live geometric and energetic telemetry (`element`, `UFF`/`MMFF94` type, `charge`, `bond length Å`, `dihedral deg`, `strain kcal/mol`, `||F||`)
+- drag any atom interactively in 3d via symbolic harmonic steering tethers (`bond_eg`) or scrub rotatable dihedrals while off-thread workers relax the structure [partial: desktop 3d steered atom dragging and dihedral scrubbing are implemented; WebXR stereoscopic hand-tracking mode is not yet built]
+- plot calibrated `L-BFGS` convergence curves, `0..360 deg` torsion barrier profiles, `NVE`/`NVT` dynamics traces, and `4,096`-conformer Boltzmann histograms on the phosphor scope [partial: convergence, 1d torsion, dynamics, and Boltzmann ensemble scopes are implemented in the UI; interactive `IR` spectrum and `FEP` cycle-graph UI tabs are not yet wired into `viewer/index.html`]
 
 ## interfaces
 
 exposes:
-- static browser application at `viewer/index.html` with off-thread web-worker and webgpu execution, reproducible `#mol=` share URLs, and client-side figure/trajectory/report export
+- static browser application at `viewer/index.html` backed by `viewer/worker.mjs`, `viewer/molecule.mjs`, `viewer/gpu_ensemble.mjs`, `viewer/codec.mjs`, `viewer/diagram2d.mjs`, `viewer/viewport3d.mjs`, and `10` therapeutic/biophysical presets (`viewer/presets.mjs`)
 
 depends on:
-- [structure-codec](structure-codec.md), [potential-energy](potential-energy.md), [quantum-and-spectroscopy](quantum-and-spectroscopy.md), [relaxation-and-dynamics](relaxation-and-dynamics.md), [pocket-scoring](pocket-scoring.md), and [generative-design-and-admet](generative-design-and-admet.md)
+- [structure-codec](structure-codec.md), [potential-energy](potential-energy.md), [quantum-and-spectroscopy](quantum-and-spectroscopy.md), [relaxation-and-dynamics](relaxation-and-dynamics.md), and [pocket-scoring](pocket-scoring.md)
 
 ## invariants
 
-- hovering, clicking, or tabbing any atom or bond in the 2d diagram and the 3d viewport always addresses the exact same canonical atom or bond index
-- steered atom dragging, thermal dynamics, electronic SCF, and ensemble gpu runs execute off the main thread so viewport rotation and probing stay within a `< 16 ms` frame render budget
+- focusing, hovering, or clicking any `[data-atom]` or `[data-bond]` element in the 2d ARIA DOM tree addresses the exact same `0`-based canonical atom or bond index as the 3d viewport and topology arrays across all presets
+- minimization, dynamics stepping, torsion scans, and `4,096`-trial WebGPU/CPU conformer searches run inside `viewer/worker.mjs` off the main UI thread
+- `viewer/index.html` loads zero external CDN scripts or stylesheets at runtime

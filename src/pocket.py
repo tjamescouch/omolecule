@@ -393,3 +393,58 @@ def relax_pose_in_pocket(
 
     poses.sort(key=lambda p: p["total_score"])
     return {"best_pose": poses[0], "poses": poses, "unbound_min_energy": e_unbound_min}
+
+
+
+def _sample_trilinear_hvp_sel(grid: np.ndarray, origin: np.ndarray, spacing: float, pts: np.ndarray, vec: np.ndarray) -> np.ndarray:
+    """Evaluate exact intra-voxel second-derivative HVP of 3D trilinear grid via sel2metal `trilinear_hvp`."""
+    inv_h = 1.0 / spacing
+    nx, ny, nz = grid.shape
+    rel = (pts - origin[None, :]) * inv_h
+    ix = np.clip(np.floor(rel[:, 0]).astype(int), 0, nx - 2)
+    iy = np.clip(np.floor(rel[:, 1]).astype(int), 0, ny - 2)
+    iz = np.clip(np.floor(rel[:, 2]).astype(int), 0, nz - 2)
+    x0 = origin[0] + ix * spacing
+    y0 = origin[1] + iy * spacing
+    z0 = origin[2] + iz * spacing
+
+    hx, hy, hz = P.trilinear_hvp(
+        pts[:, 0], pts[:, 1], pts[:, 2],
+        x0, y0, z0, inv_h,
+        grid[ix, iy, iz], grid[ix + 1, iy, iz], grid[ix, iy + 1, iz], grid[ix + 1, iy + 1, iz],
+        grid[ix, iy, iz + 1], grid[ix + 1, iy, iz + 1], grid[ix, iy + 1, iz + 1], grid[ix + 1, iy + 1, iz + 1],
+        vec[:, 0], vec[:, 1], vec[:, 2],
+    )
+    return np.stack([hx, hy, hz], axis=1)
+
+
+def evaluate_grid_pose_hvp(topo: Topology, coords: np.ndarray, vector: np.ndarray, pgrid: PocketGrid) -> np.ndarray:
+    """Exact directional Hessian-vector product H_pose(X) @ v combining intramolecular + trilinear receptor grid."""
+    from omolecule import evaluate_hessian_vector_product
+
+    n = topo.n_atoms
+    X = np.asarray(coords, dtype=np.float64).reshape(n, 3)
+    v_arr = np.asarray(vector, dtype=np.float64)
+    orig_shape = v_arr.shape
+    V = v_arr.reshape(n, 3)
+
+    hv_intra = evaluate_hessian_vector_product(topo, X, V)
+    w_rep = np.zeros(n, dtype=np.float64)
+    w_att = np.zeros(n, dtype=np.float64)
+    w_ele = np.zeros(n, dtype=np.float64)
+    w_hyd = np.zeros(n, dtype=np.float64)
+    for i, a in enumerate(topo.atoms):
+        ut = UFF_TYPES.get(a["uffType"], UFF_TYPES["C_3"])
+        sq_d = math.sqrt(ut["D1"])
+        w_rep[i] = sq_d * (ut["x1"] ** 6)
+        w_att[i] = sq_d * (ut["x1"] ** 3)
+        w_ele[i] = a["charge"]
+        w_hyd[i] = 1.0 if (a["element"] in ("C", "Cl", "Br", "S") and abs(a["charge"]) < 0.25) else 0.0
+
+    hv_inter = (
+        w_rep[:, None] * _sample_trilinear_hvp_sel(pgrid.grid_rep, pgrid.origin, pgrid.spacing, X, V)
+        + w_att[:, None] * _sample_trilinear_hvp_sel(pgrid.grid_att, pgrid.origin, pgrid.spacing, X, V)
+        + w_ele[:, None] * _sample_trilinear_hvp_sel(pgrid.grid_elec, pgrid.origin, pgrid.spacing, X, V)
+        + w_hyd[:, None] * _sample_trilinear_hvp_sel(pgrid.grid_desolv, pgrid.origin, pgrid.spacing, X, V)
+    )
+    return (hv_intra + hv_inter).reshape(orig_shape)

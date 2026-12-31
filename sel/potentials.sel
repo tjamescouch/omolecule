@@ -1,7 +1,9 @@
--- Molecular Mechanics Potential Energy Surface in Selection Calculus (.sel).
--- Every covalent, torsional, out-of-plane, nonbonded, solvation, and receptor-grid
--- Cartesian atomic force (-dE/dx, -dE/dy, -dE/dz) is differentiated symbolically
--- here via '[...] and lowered through sel2metal; no force derivative is written by hand.
+-- Molecular Mechanics, Continuum Solvation, Soft-Core Alchemical, and Second-Order
+-- Vibrational Hessian Potential Energy Surface in Selection Calculus (.sel).
+-- Every covalent, torsional, out-of-plane, nonbonded, solvation, alchemical dU/dlambda,
+-- receptor-grid force (-dE/dx), and directional Hessian-vector product (H * v) is
+-- differentiated symbolically here via '[...] and lowered through sel2metal;
+-- zero first- or second-order force derivatives are written by hand.
 
 -- Exact constants expressed without >6-digit float literal truncation in sel2metal IR:
 --   830179 / 2500 = 332.07160000000000 kcal*A/(mol*e^2) (exact IEEE-754 float64)
@@ -14,7 +16,7 @@ acos_safe(u) = atan2(sqrt(max(1e-24, 1.0 - c * c)), c)
 asin_safe(u) = atan2(c, sqrt(max(1e-24, 1.0 - c * c)))
   where c = clamp_unit(u)
 
--- 1. Bond Stretch (MMFF94 quartic anharmonic when cubic_cs != 0, or UFF harmonic when cubic_cs == 0):
+-- 1. Bond Stretch (MMFF94 quartic anharmonic when cs != 0, or UFF harmonic when cs == 0):
 --    MMFF94: 0.5 * 143.9325 * kb * dr^2 * (1 + cs*dr + (7/12)*(cs*dr)^2), cs = -2.0 A^-1
 --    UFF:    0.5 * kb_kcal * dr^2  (caller passes kb_kcal, r0, cs = 0)
 bond_e(ix, iy, iz, jx, jy, jz, kb, r0, cs) =
@@ -26,10 +28,18 @@ bond_gix(ix, iy, iz, jx, jy, jz, kb, r0, cs) = '[ix] bond_e(ix, iy, iz, jx, jy, 
 bond_giy(ix, iy, iz, jx, jy, jz, kb, r0, cs) = '[iy] bond_e(ix, iy, iz, jx, jy, jz, kb, r0, cs)
 bond_giz(ix, iy, iz, jx, jy, jz, kb, r0, cs) = '[iz] bond_e(ix, iy, iz, jx, jy, jz, kb, r0, cs)
 
+bond_gix_dt(t, ix, iy, iz, jx, jy, jz, kb, r0, cs, dvx, dvy, dvz) = '[t] bond_gix(ix + t * dvx, iy + t * dvy, iz + t * dvz, jx, jy, jz, kb, r0, cs)
+bond_giy_dt(t, ix, iy, iz, jx, jy, jz, kb, r0, cs, dvx, dvy, dvz) = '[t] bond_giy(ix + t * dvx, iy + t * dvy, iz + t * dvz, jx, jy, jz, kb, r0, cs)
+bond_giz_dt(t, ix, iy, iz, jx, jy, jz, kb, r0, cs, dvx, dvy, dvz) = '[t] bond_giz(ix + t * dvx, iy + t * dvy, iz + t * dvz, jx, jy, jz, kb, r0, cs)
+
+bond_hvp_ix(ix, iy, iz, jx, jy, jz, kb, r0, cs, dvx, dvy, dvz) = bond_gix_dt(0.0, ix, iy, iz, jx, jy, jz, kb, r0, cs, dvx, dvy, dvz)
+bond_hvp_iy(ix, iy, iz, jx, jy, jz, kb, r0, cs, dvx, dvy, dvz) = bond_giy_dt(0.0, ix, iy, iz, jx, jy, jz, kb, r0, cs, dvx, dvy, dvz)
+bond_hvp_iz(ix, iy, iz, jx, jy, jz, kb, r0, cs, dvx, dvy, dvz) = bond_giz_dt(0.0, ix, iy, iz, jx, jy, jz, kb, r0, cs, dvx, dvy, dvz)
+
 -- 2. Angle Bend + Stretch-Bend Coupling (i - j - k with apex j):
 --    is_lin > 0.5: linear sp bend  ka_lin * (1 + cos(theta))
 --    is_lin <= 0.5: cubic anharmonic bend 0.5 * ka_rad * dtheta_deg^2 * (1 + cb * dtheta_deg)
---                   + stretch-bend ksb_rad * (kba_ij * (r_ij - r0_ij) + kba_kj * (r_kj - r0_kj)) * dtheta_deg
+--                   + stretch-bend sb_scale * (kba_ij * (r_ij - r0_ij) + kba_kj * (r_kj - r0_kj)) * dtheta_deg
 angle_cos(ix, iy, iz, jx, jy, jz, kx, ky, kz) =
   ((ix - jx) * (kx - jx) + (iy - jy) * (ky - jy) + (iz - jz) * (kz - jz)) /
   (dist3(ix - jx, iy - jy, iz - jz) * dist3(kx - jx, ky - jy, kz - jz))
@@ -56,10 +66,30 @@ angle_gkx(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, k
 angle_gky(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale) = '[ky] angle_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
 angle_gkz(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale) = '[kz] angle_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
 
--- 3. UFF General Fourier Cosine Angle Bend: ka * (c0 + c1*cos(theta) + c2*cos(2*theta)) + optional n=3 / n=4
+angle_gix_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] angle_gix(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
+angle_giy_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] angle_giy(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
+angle_giz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] angle_giz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
+angle_gjx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] angle_gjx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
+angle_gjy_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] angle_gjy(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
+angle_gjz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] angle_gjz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
+angle_gkx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] angle_gkx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
+angle_gky_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] angle_gky(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
+angle_gkz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] angle_gkz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale)
+
+angle_hvp_ix(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = angle_gix_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+angle_hvp_iy(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = angle_giy_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+angle_hvp_iz(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = angle_giz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+angle_hvp_jx(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = angle_gjx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+angle_hvp_jy(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = angle_gjy_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+angle_hvp_jz(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = angle_gjz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+angle_hvp_kx(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = angle_gkx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+angle_hvp_ky(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = angle_gky_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+angle_hvp_kz(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = angle_gkz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, th0_deg, cb, is_lin, kba_ij, kba_kj, r0_ij, r0_kj, sb_scale, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+
+-- 3. UFF General Fourier Cosine Angle Bend: ka * (c0 + c1*cos(theta) + c2*cos(2*theta) + c3*cos(3*theta) + c4*cos(4*theta))
 uff_angle_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4) =
   ka * (c0 + c1 * ct + c2 * (2.0 * ct2 - 1.0) + c3 * (4.0 * ct * ct2 - 3.0 * ct) + c4 * (8.0 * ct2 * ct2 - 8.0 * ct2 + 1.0))
-  where ct = clamp_unit(angle_cos(ix, iy, iz, jx, jy, jz, kx, ky, kz))
+  where ct = angle_cos(ix, iy, iz, jx, jy, jz, kx, ky, kz)
         ct2 = ct * ct
 
 uff_angle_gix(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4) = '[ix] uff_angle_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4)
@@ -72,13 +102,29 @@ uff_angle_gkx(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4) = '[kx
 uff_angle_gky(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4) = '[ky] uff_angle_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4)
 uff_angle_gkz(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4) = '[kz] uff_angle_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4)
 
+uff_angle_gix_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] uff_angle_gix(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, c0, c1, c2, c3, c4)
+uff_angle_giy_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] uff_angle_giy(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, c0, c1, c2, c3, c4)
+uff_angle_giz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] uff_angle_giz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, c0, c1, c2, c3, c4)
+uff_angle_gjx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] uff_angle_gjx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, c0, c1, c2, c3, c4)
+uff_angle_gjy_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] uff_angle_gjy(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, c0, c1, c2, c3, c4)
+uff_angle_gjz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] uff_angle_gjz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, c0, c1, c2, c3, c4)
+uff_angle_gkx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] uff_angle_gkx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, c0, c1, c2, c3, c4)
+uff_angle_gky_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] uff_angle_gky(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, c0, c1, c2, c3, c4)
+uff_angle_gkz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = '[t] uff_angle_gkz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, ka, c0, c1, c2, c3, c4)
+
+uff_angle_hvp_ix(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = uff_angle_gix_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+uff_angle_hvp_iy(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = uff_angle_giy_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+uff_angle_hvp_iz(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = uff_angle_giz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+uff_angle_hvp_jx(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = uff_angle_gjx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+uff_angle_hvp_jy(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = uff_angle_gjy_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+uff_angle_hvp_jz(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = uff_angle_gjz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+uff_angle_hvp_kx(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = uff_angle_gkx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+uff_angle_hvp_ky(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = uff_angle_gky_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+uff_angle_hvp_kz(ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz) = uff_angle_gkz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, ka, c0, c1, c2, c3, c4, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz)
+
 -- 4. Proper 4-Body Fourier Torsion (i - j - k - l):
---    Evaluated purely via cos(phi) from cross products m = b1 x b2, n = b2 x b3 (no branch-cut discontinuities!):
---      cos(2*phi) = 2*c^2 - 1
---      cos(3*phi) = 4*c^3 - 3*c
---      cos(6*phi) = 2*(4*c^3 - 3*c)^2 - 1
---    Covers both MMFF94 3-term Fourier 0.5*(v1*(1+cos phi) + v2*(1-cos 2phi) + v3*(1+cos 3phi))
---    and UFF 6-fold sp3-sp2 barrier v6_half*(1 - cos 6phi).
+--    Evaluated purely via cos(phi) from cross products m = b1 x b2, n = b2 x b3 (zero branch cuts, C^inf at phi=0, pi):
+--      cos(2*phi) = 2*c^2 - 1,  cos(3*phi) = 4*c^3 - 3*c,  cos(6*phi) = 2*(4*c^3 - 3*c)^2 - 1
 torsion_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6) =
   0.5 * (v1 * (1.0 + cp) + v2 * (1.0 - c2p) + v3 * (1.0 + c3p) + v6 * (1.0 - c6p))
   where b1x = jx - ix
@@ -96,7 +142,7 @@ torsion_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6) =
         nx = b2y * b3z - b2z * b3y
         ny = b2z * b3x - b2x * b3z
         nz = b2x * b3y - b2y * b3x
-        cp = clamp_unit((mx * nx + my * ny + mz * nz) / (dist3(mx, my, mz) * dist3(nx, ny, nz)))
+        cp = (mx * nx + my * ny + mz * nz) / (dist3(mx, my, mz) * dist3(nx, ny, nz))
         cp2 = cp * cp
         c2p = 2.0 * cp2 - 1.0
         c3p = 4.0 * cp * cp2 - 3.0 * cp
@@ -115,9 +161,35 @@ torsion_glx(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6) = '[
 torsion_gly(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6) = '[ly] torsion_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6)
 torsion_glz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6) = '[lz] torsion_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6)
 
+torsion_gix_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_gix(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_giy_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_giy(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_giz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_giz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_gjx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_gjx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_gjy_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_gjy(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_gjz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_gjz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_gkx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_gkx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_gky_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_gky(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_gkz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_gkz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_glx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_glx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_gly_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_gly(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+torsion_glz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] torsion_glz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, v1, v2, v3, v6)
+
+torsion_hvp_ix(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_gix_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_iy(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_giy_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_iz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_giz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_jx(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_gjx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_jy(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_gjy_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_jz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_gjz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_kx(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_gkx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_ky(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_gky_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_kz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_gkz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_lx(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_glx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_ly(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_gly_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+torsion_hvp_lz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = torsion_glz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, v1, v2, v3, v6, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+
 -- 5. Wilson Out-of-Plane Improper Inversion (i, j_center, k, l_oop):
 --    chi = asin(((r_ji x r_jk) / |r_ji x r_jk|) . (r_jl / |r_jl|))
---    E_oop = 0.5 * koop_rad * (rad2deg * chi)^2
+--    E_oop = 0.5 * koop_scaled * chi_deg^2
 oop_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled) =
   0.5 * koop_scaled * chi_deg * chi_deg
   where ax = ix - jx
@@ -148,18 +220,46 @@ oop_glx(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled) = '[lx] oop
 oop_gly(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled) = '[ly] oop_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled)
 oop_glz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled) = '[lz] oop_e(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled)
 
+oop_gix_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_gix(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_giy_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_giy(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_giz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_giz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_gjx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_gjx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_gjy_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_gjy(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_gjz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_gjz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_gkx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_gkx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_gky_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_gky(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_gkz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_gkz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_glx_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_glx(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_gly_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_gly(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+oop_glz_dt(t, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = '[t] oop_glz(ix + t * vix, iy + t * viy, iz + t * viz, jx + t * vjx, jy + t * vjy, jz + t * vjz, kx + t * vkx, ky + t * vky, kz + t * vkz, lx + t * vlx, ly + t * vly, lz + t * vlz, koop_scaled)
+
+oop_hvp_ix(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_gix_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_iy(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_giy_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_iz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_giz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_jx(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_gjx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_jy(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_gjy_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_jz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_gjz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_kx(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_gkx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_ky(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_gky_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_kz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_gkz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_lx(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_glx_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_ly(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_gly_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+oop_hvp_lz(ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz) = oop_glz_dt(0.0, ix, iy, iz, jx, jy, jz, kx, ky, kz, lx, ly, lz, koop_scaled, vix, viy, viz, vjx, vjy, vjz, vkx, vky, vkz, vlx, vly, vlz)
+
 -- 6. Nonbonded van der Waals:
 --    mode <= 0.5: MMFF94 Buffered 14-7 potential: eps * (1.07*R / (r_eff + 0.07*R))^7 * (1.12*R^7 / (r_eff^7 + 0.12*R^7) - 2)
 --    mode >  0.5: Lennard-Jones 12-6 potential (UFF): eps * ((R / r_eff)^12 - 2 * (R / r_eff)^6)
---    soft_r >= 0 enables soft-core steric clash floor sqrt(r^2 + soft_r^2) during initial clash relief (0 for exact).
 vdw_e(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r) =
-  (mode <= 0.5) * eps * (t1 ^ 7) * (1.12 * rs7 / (r7 + 0.12 * rs7) - 2.0) +
+  (mode <= 0.5) * eps * t1_7 * (1.12 * rs7 / (r7 + 0.12 * rs7) - 2.0) +
   (mode >  0.5) * eps * (u6 * u6 - 2.0 * u6)
   where dx = ix - kx
         dy = iy - ky
         dz = iz - kz
         r = sqrt(dx * dx + dy * dy + dz * dz + soft_r * soft_r + 1e-24)
         t1 = 1.07 * r_star / (r + 0.07 * r_star)
+        t1_2 = t1 * t1
+        t1_4 = t1_2 * t1_2
+        t1_7 = t1_4 * t1_2 * t1
         r2 = r * r
         r7 = r2 * r2 * r2 * r
         rs2 = r_star * r_star
@@ -172,10 +272,15 @@ vdw_gix(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r) = '[ix] vdw_e(ix, iy,
 vdw_giy(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r) = '[iy] vdw_e(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r)
 vdw_giz(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r) = '[iz] vdw_e(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r)
 
--- 7. Buffered Coulomb Electrostatics + Still Generalized-Born Implicit Continuum Solvation:
---    Electrostatic (MMFF94 buffered delta = 0.05 A): scale_14 * 332.0716 * qi * qk / (diel * (r + delta))
---    Generalized-Born aqueous solvation pair kernel (Still 1990):
---      -0.5 * (1/eps_in - 1/eps_solv) * 332.0716 * qi * qk / sqrt(r^2 + Ri * Rk * exp(-r^2 / (4 * Ri * Rk)))
+vdw_gix_dt(t, ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r, dvx, dvy, dvz) = '[t] vdw_gix(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, r_star, eps, mode, soft_r)
+vdw_giy_dt(t, ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r, dvx, dvy, dvz) = '[t] vdw_giy(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, r_star, eps, mode, soft_r)
+vdw_giz_dt(t, ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r, dvx, dvy, dvz) = '[t] vdw_giz(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, r_star, eps, mode, soft_r)
+
+vdw_hvp_ix(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r, dvx, dvy, dvz) = vdw_gix_dt(0.0, ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r, dvx, dvy, dvz)
+vdw_hvp_iy(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r, dvx, dvy, dvz) = vdw_giy_dt(0.0, ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r, dvx, dvy, dvz)
+vdw_hvp_iz(ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r, dvx, dvy, dvz) = vdw_giz_dt(0.0, ix, iy, iz, kx, ky, kz, r_star, eps, mode, soft_r, dvx, dvy, dvz)
+
+-- 7. Buffered Coulomb Electrostatics + Still Generalized-Born + Nonpolar Cavity SASA Continuum Solvation:
 ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r) =
   ((scale_14 * q_prod) * 830179.0) / (2500.0 * diel * (r + delta))
   where dx = ix - kx
@@ -186,6 +291,14 @@ ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r) =
 ele_gix(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r) = '[ix] ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r)
 ele_giy(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r) = '[iy] ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r)
 ele_giz(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r) = '[iz] ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r)
+
+ele_gix_dt(t, ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r, dvx, dvy, dvz) = '[t] ele_gix(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r)
+ele_giy_dt(t, ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r, dvx, dvy, dvz) = '[t] ele_giy(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r)
+ele_giz_dt(t, ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r, dvx, dvy, dvz) = '[t] ele_giz(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r)
+
+ele_hvp_ix(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r, dvx, dvy, dvz) = ele_gix_dt(0.0, ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r, dvx, dvy, dvz)
+ele_hvp_iy(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r, dvx, dvy, dvz) = ele_giy_dt(0.0, ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r, dvx, dvy, dvz)
+ele_hvp_iz(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r, dvx, dvy, dvz) = ele_giz_dt(0.0, ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, soft_r, dvx, dvy, dvz)
 
 gb_pair_e(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac) =
   ((gb_prefac * q_prod) * 830179.0) / (2500.0 * f_gb)
@@ -200,9 +313,82 @@ gb_pair_gix(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac) = '[ix]
 gb_pair_giy(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac) = '[iy] gb_pair_e(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac)
 gb_pair_giz(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac) = '[iz] gb_pair_e(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac)
 
--- 8. 3D Trilinear Receptor Pocket Potential Grid Interpolation:
---    Given fractional voxel coordinates (fx, fy, fz) = ((x - x0)/h - ix0, ...) in [0, 1]^3
---    and the 8 corner voxel values c000..c111, differentiates trilinear interpolation symbolically w.r.t. (x, y, z)!
+gb_pair_gix_dt(t, ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac, dvx, dvy, dvz) = '[t] gb_pair_gix(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac)
+gb_pair_giy_dt(t, ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac, dvx, dvy, dvz) = '[t] gb_pair_giy(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac)
+gb_pair_giz_dt(t, ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac, dvx, dvy, dvz) = '[t] gb_pair_giz(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac)
+
+gb_pair_hvp_ix(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac, dvx, dvy, dvz) = gb_pair_gix_dt(0.0, ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac, dvx, dvy, dvz)
+gb_pair_hvp_iy(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac, dvx, dvy, dvz) = gb_pair_giy_dt(0.0, ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac, dvx, dvy, dvz)
+gb_pair_hvp_iz(ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac, dvx, dvy, dvz) = gb_pair_giz_dt(0.0, ix, iy, iz, kx, ky, kz, q_prod, ri_born, rk_born, gb_prefac, dvx, dvy, dvz)
+
+-- 8. Smooth Gaussian-Overlap Nonpolar Cavity SASA Burial Pair Kernel (GBSA):
+--    E_sasa(X) = sum_i gamma_i * 4*pi*(R_vdw,i + R_probe)^2 - sum_{i<k} w_burial * exp(-r_ik^2 * inv_sigma2)
+sasa_pair_e(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2) =
+  (0.0 - w_burial) * exp((0.0 - r2) * inv_sigma2)
+  where dx = ix - kx
+        dy = iy - ky
+        dz = iz - kz
+        r2 = dx * dx + dy * dy + dz * dz
+
+sasa_pair_gix(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2) = '[ix] sasa_pair_e(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2)
+sasa_pair_giy(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2) = '[iy] sasa_pair_e(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2)
+sasa_pair_giz(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2) = '[iz] sasa_pair_e(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2)
+
+sasa_pair_gix_dt(t, ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2, dvx, dvy, dvz) = '[t] sasa_pair_gix(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, w_burial, inv_sigma2)
+sasa_pair_giy_dt(t, ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2, dvx, dvy, dvz) = '[t] sasa_pair_giy(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, w_burial, inv_sigma2)
+sasa_pair_giz_dt(t, ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2, dvx, dvy, dvz) = '[t] sasa_pair_giz(ix + t * dvx, iy + t * dvy, iz + t * dvz, kx, ky, kz, w_burial, inv_sigma2)
+
+sasa_pair_hvp_ix(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2, dvx, dvy, dvz) = sasa_pair_gix_dt(0.0, ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2, dvx, dvy, dvz)
+sasa_pair_hvp_iy(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2, dvx, dvy, dvz) = sasa_pair_giy_dt(0.0, ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2, dvx, dvy, dvz)
+sasa_pair_hvp_iz(ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2, dvx, dvy, dvz) = sasa_pair_giz_dt(0.0, ix, iy, iz, kx, ky, kz, w_burial, inv_sigma2, dvx, dvy, dvz)
+
+-- 9. Beutler Soft-Core Alchemical van der Waals & Buffered Coulomb Kernels (with symbolic dU/dlambda):
+--    Singularity-free atom creation/annihilation across lambda in [0, 1], exact 0 at lambda = 0,
+--    and identical to vdw_e / ele_e (with soft_r = 0) at lambda = 1.
+alchem_vdw_e(ix, iy, iz, kx, ky, kz, r_star, eps, mode, lam, alpha_sc) =
+  lam * (
+    (mode <= 0.5) * eps * t1_7 * (1.12 * rs7 / (r7 + 0.12 * rs7) - 2.0) +
+    (mode >  0.5) * eps * (inv_u12 - 2.0 * inv_u6)
+  )
+  where dx = ix - kx
+        dy = iy - ky
+        dz = iz - kz
+        r2 = dx * dx + dy * dy + dz * dz + 1e-24
+        rs2 = r_star * r_star
+        rs6 = rs2 * rs2 * rs2
+        oml = 1.0 - lam
+        r_eff = sqrt(r2 + alpha_sc * oml * rs2)
+        t1 = 1.07 * r_star / (r_eff + 0.07 * r_star)
+        t1_2 = t1 * t1
+        t1_4 = t1_2 * t1_2
+        t1_7 = t1_4 * t1_2 * t1
+        r_eff2 = r_eff * r_eff
+        r7 = r_eff2 * r_eff2 * r_eff2 * r_eff
+        rs7 = rs6 * r_star
+        r6 = r2 * r2 * r2
+        denom6 = r6 + alpha_sc * oml * rs6
+        inv_u6 = rs6 / denom6
+        inv_u12 = inv_u6 * inv_u6
+
+alchem_vdw_gix(ix, iy, iz, kx, ky, kz, r_star, eps, mode, lam, alpha_sc) = '[ix] alchem_vdw_e(ix, iy, iz, kx, ky, kz, r_star, eps, mode, lam, alpha_sc)
+alchem_vdw_giy(ix, iy, iz, kx, ky, kz, r_star, eps, mode, lam, alpha_sc) = '[iy] alchem_vdw_e(ix, iy, iz, kx, ky, kz, r_star, eps, mode, lam, alpha_sc)
+alchem_vdw_giz(ix, iy, iz, kx, ky, kz, r_star, eps, mode, lam, alpha_sc) = '[iz] alchem_vdw_e(ix, iy, iz, kx, ky, kz, r_star, eps, mode, lam, alpha_sc)
+alchem_vdw_dl(ix, iy, iz, kx, ky, kz, r_star, eps, mode, lam, alpha_sc)  = '[lam] alchem_vdw_e(ix, iy, iz, kx, ky, kz, r_star, eps, mode, lam, alpha_sc)
+
+alchem_ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, lam, beta_sc) =
+  ((lam * scale_14 * q_prod) * 830179.0) / (2500.0 * diel * (r_sc + delta))
+  where dx = ix - kx
+        dy = iy - ky
+        dz = iz - kz
+        oml = 1.0 - lam
+        r_sc = sqrt(dx * dx + dy * dy + dz * dz + beta_sc * oml * oml + 1e-24)
+
+alchem_ele_gix(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, lam, beta_sc) = '[ix] alchem_ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, lam, beta_sc)
+alchem_ele_giy(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, lam, beta_sc) = '[iy] alchem_ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, lam, beta_sc)
+alchem_ele_giz(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, lam, beta_sc) = '[iz] alchem_ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, lam, beta_sc)
+alchem_ele_dl(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, lam, beta_sc)  = '[lam] alchem_ele_e(ix, iy, iz, kx, ky, kz, q_prod, scale_14, diel, delta, lam, beta_sc)
+
+-- 10. 3D Trilinear Receptor Pocket Potential Grid Interpolation (+ intra-voxel second-derivative HVP):
 trilinear_e(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111) =
   c00 * (1.0 - uz) + c10 * uz
   where ux = (x - x0) * inv_h
@@ -218,3 +404,11 @@ trilinear_e(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011
 trilinear_gx(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111) = '[x] trilinear_e(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111)
 trilinear_gy(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111) = '[y] trilinear_e(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111)
 trilinear_gz(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111) = '[z] trilinear_e(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111)
+
+trilinear_gx_dt(t, x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111, vx, vy, vz) = '[t] trilinear_gx(x + t * vx, y + t * vy, z + t * vz, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111)
+trilinear_gy_dt(t, x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111, vx, vy, vz) = '[t] trilinear_gy(x + t * vx, y + t * vy, z + t * vz, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111)
+trilinear_gz_dt(t, x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111, vx, vy, vz) = '[t] trilinear_gz(x + t * vx, y + t * vy, z + t * vz, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111)
+
+trilinear_hvp_x(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111, vx, vy, vz) = trilinear_gx_dt(0.0, x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111, vx, vy, vz)
+trilinear_hvp_y(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111, vx, vy, vz) = trilinear_gy_dt(0.0, x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111, vx, vy, vz)
+trilinear_hvp_z(x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111, vx, vy, vz) = trilinear_gz_dt(0.0, x, y, z, x0, y0, z0, inv_h, c000, c100, c010, c110, c001, c101, c011, c111, vx, vy, vz)

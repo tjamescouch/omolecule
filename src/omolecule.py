@@ -24,6 +24,10 @@ MDYNE_A_TO_KCAL = 143.9325
 DEG2RAD = math.pi / 180.0
 RAD2DEG = 180.0 / math.pi
 GB_PREFAC_WATER = -0.5 * (1.0 - 1.0 / 78.5)
+SASA_GAMMA_KCAL_A2 = 0.0054
+SASA_PROBE_A = 1.4
+SASA_OVERLAP_COEFF = 0.12
+SASA_SIGMA_SCALE = 0.72
 
 
 class MoleculeRefusalError(ValueError):
@@ -161,6 +165,11 @@ def _prepare_arrays(topo: Topology) -> dict[str, Any]:
     c["gi"], c["gk"] = gi, gk
     c["gq"] = charges[gi] * charges[gk]
     c["gri"], c["grk"] = born[gi], born[gk]
+    rvdw = np.array([a.get("rvdw", ELEMENTS[a["element"]]["rvdw"]) for a in topo.atoms], dtype=np.float64)
+    r_solv = rvdw + SASA_PROBE_A
+    c["sasa_self"] = float(np.sum(SASA_GAMMA_KCAL_A2 * 4.0 * math.pi * (r_solv * r_solv)))
+    c["sasa_w"] = SASA_GAMMA_KCAL_A2 * SASA_OVERLAP_COEFF * math.pi * (r_solv[gi] * r_solv[gk])
+    c["sasa_inv_s2"] = 1.0 / np.maximum(1e-12, (SASA_SIGMA_SCALE * (r_solv[gi] + r_solv[gk])) ** 2)
     topo._cache = c
     return c
 
@@ -275,6 +284,8 @@ def evaluate_energy_forces(
     coords: np.ndarray,
     *,
     include_solvation: bool = False,
+    include_sasa: bool = False,
+    solvent_dielectric: float = 78.5,
     soft_r: float = 0.0,
     diel: float | None = None,
 ) -> dict[str, Any]:
@@ -369,23 +380,40 @@ def evaluate_energy_forces(
         np.add.at(grad, ni, ge)
         np.add.at(grad, nk, -ge)
 
+    e_gb = e_sasa = 0.0
     if include_solvation:
         q = c["charges"]
         born = c["born"]
-        e_self = float(np.sum(GB_PREFAC_WATER * (3320716.0 / 10000.0) * (q * q) / born))
+        gb_pref = -0.5 * (1.0 - 1.0 / solvent_dielectric)
+        e_self = float(np.sum(gb_pref * (3320716.0 / 10000.0) * (q * q) / born))
         gi, gk = c["gi"], c["gk"]
         if len(gi) > 0:
             egb, ggx, ggy, ggz = P.gb_pair_eg(
                 X[gi, 0], X[gi, 1], X[gi, 2], X[gk, 0], X[gk, 1], X[gk, 2],
-                c["gq"], c["gri"], c["grk"], 2.0 * GB_PREFAC_WATER,
+                c["gq"], c["gri"], c["grk"], 2.0 * gb_pref,
             )
-            e_solv = e_self + float(np.sum(egb))
+            e_gb = e_self + float(np.sum(egb))
             gg = np.stack([ggx, ggy, ggz], axis=1)
             np.add.at(grad, gi, gg)
             np.add.at(grad, gk, -gg)
         else:
-            e_solv = e_self
+            e_gb = e_self
 
+    if include_sasa:
+        gi, gk = c["gi"], c["gk"]
+        if len(gi) > 0:
+            es, gsx, gsy, gsz = P.sasa_pair_eg(
+                X[gi, 0], X[gi, 1], X[gi, 2], X[gk, 0], X[gk, 1], X[gk, 2],
+                c["sasa_w"], c["sasa_inv_s2"],
+            )
+            e_sasa = c["sasa_self"] + float(np.sum(es))
+            gs = np.stack([gsx, gsy, gsz], axis=1)
+            np.add.at(grad, gi, gs)
+            np.add.at(grad, gk, -gs)
+        else:
+            e_sasa = c["sasa_self"]
+
+    e_solv = e_gb + e_sasa
     total = e_bond + e_angle + e_torsion + e_improper + e_vdw + e_ele + e_solv
     return {
         "total": total,
@@ -396,6 +424,8 @@ def evaluate_energy_forces(
         "vdw": e_vdw,
         "electrostatic": e_ele,
         "solvation": e_solv,
+        "polar_solvation": e_gb,
+        "sasa": e_sasa,
         "atom_strain": strain,
         "forces": -grad,
         "grad": grad,
@@ -1356,6 +1386,8 @@ def minimize_geometry(
     max_steps: int = 400,
     f_tol: float = 1e-3,
     include_solvation: bool = False,
+    include_sasa: bool = False,
+    solvent_dielectric: float = 78.5,
 ) -> dict[str, Any]:
     n = topo.n_atoms
     X = np.array(topo.coords if coords is None else coords, dtype=np.float64).reshape(n, 3)
@@ -1368,7 +1400,7 @@ def minimize_geometry(
         if float(np.min(dist)) < 0.8:
             for step in range(20):
                 sr = 0.65 * (1.0 - step / 20.0)
-                ef = evaluate_energy_forces(topo, X, include_solvation=include_solvation, soft_r=sr)
+                ef = evaluate_energy_forces(topo, X, include_solvation=include_solvation, include_sasa=include_sasa, solvent_dielectric=solvent_dielectric, soft_r=sr)
                 f = ef["forces"]
                 f_norms = np.linalg.norm(f, axis=1, keepdims=True)
                 step_vec = np.where(f_norms > 1e-12, f / np.maximum(1.0, f_norms / 0.08) * 0.015, 0.0)
@@ -1376,7 +1408,7 @@ def minimize_geometry(
                 history.append((ef["total"], float(np.max(f_norms))))
 
     def obj(x_flat: np.ndarray) -> tuple[float, np.ndarray]:
-        ef = evaluate_energy_forces(topo, x_flat.reshape(n, 3), include_solvation=include_solvation, soft_r=0.0)
+        ef = evaluate_energy_forces(topo, x_flat.reshape(n, 3), include_solvation=include_solvation, include_sasa=include_sasa, solvent_dielectric=solvent_dielectric, soft_r=0.0)
         fmax = float(np.max(np.linalg.norm(ef["forces"], axis=1)))
         history.append((ef["total"], fmax))
         return ef["total"], ef["grad"].reshape(-1)
@@ -1389,7 +1421,7 @@ def minimize_geometry(
         options={"gtol": min(f_tol * 0.25, 1e-4), "ftol": 1e-14, "maxiter": max_steps, "maxls": 40},
     )
     X_opt = res.x.reshape(n, 3)
-    final_ef = evaluate_energy_forces(topo, X_opt, include_solvation=include_solvation)
+    final_ef = evaluate_energy_forces(topo, X_opt, include_solvation=include_solvation, include_sasa=include_sasa, solvent_dielectric=solvent_dielectric)
     max_force = float(np.max(np.linalg.norm(final_ef["forces"], axis=1)))
     return {
         "coords": X_opt,
@@ -1668,4 +1700,325 @@ def run_dynamics(
         "e_tot_final": trace[-1]["e_tot"],
         "max_relative_drift": max_rel_drift,
         "trace": trace,
+    }
+
+
+
+def _evaluate_hvp_columns(
+    topo: Topology,
+    coords: np.ndarray,
+    V: np.ndarray,
+    *,
+    include_solvation: bool = False,
+    include_sasa: bool = False,
+    solvent_dielectric: float = 78.5,
+    soft_r: float = 0.0,
+    diel: float | None = None,
+) -> np.ndarray:
+    """Vectorized nested-.sel analytical Hessian action H(X) @ V for V of shape (N, 3, K)."""
+    n = topo.n_atoms
+    X = np.asarray(coords, dtype=np.float64).reshape(n, 3)
+    K = V.shape[2]
+    c = _prepare_arrays(topo)
+    hv = np.zeros((n, 3, K), dtype=np.float64)
+
+    if "bi" in c:
+        bi, bj, bp = c["bi"], c["bj"], c["b_par"]
+        hx, hy, hz = P.bond_hvp(
+            X[bi, 0][:, None], X[bi, 1][:, None], X[bi, 2][:, None],
+            X[bj, 0][:, None], X[bj, 1][:, None], X[bj, 2][:, None],
+            bp[:, 0][:, None], bp[:, 1][:, None], bp[:, 2][:, None],
+            V[bi, 0, :] - V[bj, 0, :], V[bi, 1, :] - V[bj, 1, :], V[bi, 2, :] - V[bj, 2, :],
+        )
+        hb = np.stack([hx, hy, hz], axis=1)
+        np.add.at(hv, bi, hb)
+        np.add.at(hv, bj, -hb)
+
+    if "uai" in c:
+        ai, aj, ak, ap = c["uai"], c["uaj"], c["uak"], c["ua_par"]
+        ho = P.uff_angle_hvp(
+            X[ai, 0][:, None], X[ai, 1][:, None], X[ai, 2][:, None],
+            X[aj, 0][:, None], X[aj, 1][:, None], X[aj, 2][:, None],
+            X[ak, 0][:, None], X[ak, 1][:, None], X[ak, 2][:, None],
+            ap[:, 0][:, None], ap[:, 1][:, None], ap[:, 2][:, None],
+            ap[:, 3][:, None], ap[:, 4][:, None], ap[:, 5][:, None],
+            V[ai, 0, :], V[ai, 1, :], V[ai, 2, :],
+            V[aj, 0, :], V[aj, 1, :], V[aj, 2, :],
+            V[ak, 0, :], V[ak, 1, :], V[ak, 2, :],
+        )
+        np.add.at(hv, ai, np.stack(ho[0:3], axis=1))
+        np.add.at(hv, aj, np.stack(ho[3:6], axis=1))
+        np.add.at(hv, ak, np.stack(ho[6:9], axis=1))
+
+    if "mai" in c:
+        ai, aj, ak, ap = c["mai"], c["maj"], c["mak"], c["ma_par"]
+        ho = P.angle_hvp(
+            X[ai, 0][:, None], X[ai, 1][:, None], X[ai, 2][:, None],
+            X[aj, 0][:, None], X[aj, 1][:, None], X[aj, 2][:, None],
+            X[ak, 0][:, None], X[ak, 1][:, None], X[ak, 2][:, None],
+            ap[:, 0][:, None], ap[:, 1][:, None], ap[:, 2][:, None],
+            ap[:, 3][:, None], ap[:, 4][:, None], ap[:, 5][:, None],
+            ap[:, 6][:, None], ap[:, 7][:, None], ap[:, 8][:, None],
+            V[ai, 0, :], V[ai, 1, :], V[ai, 2, :],
+            V[aj, 0, :], V[aj, 1, :], V[aj, 2, :],
+            V[ak, 0, :], V[ak, 1, :], V[ak, 2, :],
+        )
+        np.add.at(hv, ai, np.stack(ho[0:3], axis=1))
+        np.add.at(hv, aj, np.stack(ho[3:6], axis=1))
+        np.add.at(hv, ak, np.stack(ho[6:9], axis=1))
+
+    if "ti" in c:
+        ti, tj, tk, tl, tp = c["ti"], c["tj"], c["tk"], c["tl"], c["t_par"]
+        ho = P.torsion_hvp(
+            X[ti, 0][:, None], X[ti, 1][:, None], X[ti, 2][:, None],
+            X[tj, 0][:, None], X[tj, 1][:, None], X[tj, 2][:, None],
+            X[tk, 0][:, None], X[tk, 1][:, None], X[tk, 2][:, None],
+            X[tl, 0][:, None], X[tl, 1][:, None], X[tl, 2][:, None],
+            tp[:, 0][:, None], tp[:, 1][:, None], tp[:, 2][:, None], tp[:, 3][:, None],
+            V[ti, 0, :], V[ti, 1, :], V[ti, 2, :],
+            V[tj, 0, :], V[tj, 1, :], V[tj, 2, :],
+            V[tk, 0, :], V[tk, 1, :], V[tk, 2, :],
+            V[tl, 0, :], V[tl, 1, :], V[tl, 2, :],
+        )
+        np.add.at(hv, ti, np.stack(ho[0:3], axis=1))
+        np.add.at(hv, tj, np.stack(ho[3:6], axis=1))
+        np.add.at(hv, tk, np.stack(ho[6:9], axis=1))
+        np.add.at(hv, tl, np.stack(ho[9:12], axis=1))
+
+    if "oi" in c:
+        oi, oj, ok, ol, op = c["oi"], c["oj"], c["ok"], c["ol"], c["o_par"]
+        ho = P.oop_hvp(
+            X[oi, 0][:, None], X[oi, 1][:, None], X[oi, 2][:, None],
+            X[oj, 0][:, None], X[oj, 1][:, None], X[oj, 2][:, None],
+            X[ok, 0][:, None], X[ok, 1][:, None], X[ok, 2][:, None],
+            X[ol, 0][:, None], X[ol, 1][:, None], X[ol, 2][:, None],
+            op[:, None],
+            V[oi, 0, :], V[oi, 1, :], V[oi, 2, :],
+            V[oj, 0, :], V[oj, 1, :], V[oj, 2, :],
+            V[ok, 0, :], V[ok, 1, :], V[ok, 2, :],
+            V[ol, 0, :], V[ol, 1, :], V[ol, 2, :],
+        )
+        np.add.at(hv, oi, np.stack(ho[0:3], axis=1))
+        np.add.at(hv, oj, np.stack(ho[3:6], axis=1))
+        np.add.at(hv, ok, np.stack(ho[6:9], axis=1))
+        np.add.at(hv, ol, np.stack(ho[9:12], axis=1))
+
+    if "ni" in c:
+        ni, nk, npa = c["ni"], c["nk"], c["nb_par"]
+        dvx = V[ni, 0, :] - V[nk, 0, :]
+        dvy = V[ni, 1, :] - V[nk, 1, :]
+        dvz = V[ni, 2, :] - V[nk, 2, :]
+        hvx, hvy, hvz = P.vdw_hvp(
+            X[ni, 0][:, None], X[ni, 1][:, None], X[ni, 2][:, None],
+            X[nk, 0][:, None], X[nk, 1][:, None], X[nk, 2][:, None],
+            npa[:, 0][:, None], npa[:, 1][:, None], npa[:, 2][:, None], soft_r,
+            dvx, dvy, dvz,
+        )
+        hvdw = np.stack([hvx, hvy, hvz], axis=1)
+        np.add.at(hv, ni, hvdw)
+        np.add.at(hv, nk, -hvdw)
+
+        d_use = npa[:, 5][:, None] if diel is None else diel
+        hex_, hey, hez = P.ele_hvp(
+            X[ni, 0][:, None], X[ni, 1][:, None], X[ni, 2][:, None],
+            X[nk, 0][:, None], X[nk, 1][:, None], X[nk, 2][:, None],
+            npa[:, 3][:, None], npa[:, 4][:, None], d_use, npa[:, 6][:, None], soft_r,
+            dvx, dvy, dvz,
+        )
+        hele = np.stack([hex_, hey, hez], axis=1)
+        np.add.at(hv, ni, hele)
+        np.add.at(hv, nk, -hele)
+
+    if include_solvation:
+        gi, gk = c["gi"], c["gk"]
+        if len(gi) > 0:
+            gb_pref = -0.5 * (1.0 - 1.0 / solvent_dielectric)
+            hgx, hgy, hgz = P.gb_pair_hvp(
+                X[gi, 0][:, None], X[gi, 1][:, None], X[gi, 2][:, None],
+                X[gk, 0][:, None], X[gk, 1][:, None], X[gk, 2][:, None],
+                c["gq"][:, None], c["gri"][:, None], c["grk"][:, None], 2.0 * gb_pref,
+                V[gi, 0, :] - V[gk, 0, :], V[gi, 1, :] - V[gk, 1, :], V[gi, 2, :] - V[gk, 2, :],
+            )
+            hgb = np.stack([hgx, hgy, hgz], axis=1)
+            np.add.at(hv, gi, hgb)
+            np.add.at(hv, gk, -hgb)
+
+    if include_sasa:
+        gi, gk = c["gi"], c["gk"]
+        if len(gi) > 0:
+            hsx, hsy, hsz = P.sasa_pair_hvp(
+                X[gi, 0][:, None], X[gi, 1][:, None], X[gi, 2][:, None],
+                X[gk, 0][:, None], X[gk, 1][:, None], X[gk, 2][:, None],
+                c["sasa_w"][:, None], c["sasa_inv_s2"][:, None],
+                V[gi, 0, :] - V[gk, 0, :], V[gi, 1, :] - V[gk, 1, :], V[gi, 2, :] - V[gk, 2, :],
+            )
+            hsasa = np.stack([hsx, hsy, hsz], axis=1)
+            np.add.at(hv, gi, hsasa)
+            np.add.at(hv, gk, -hsasa)
+
+    return hv
+
+
+def evaluate_hessian_vector_product(
+    topo: Topology,
+    coords: np.ndarray,
+    vector: np.ndarray,
+    *,
+    include_solvation: bool = False,
+    include_sasa: bool = False,
+    solvent_dielectric: float = 78.5,
+    soft_r: float = 0.0,
+    diel: float | None = None,
+) -> np.ndarray:
+    """Exact O(N_terms) directional Hessian-vector product H(X) @ v from nested .sel autodiff."""
+    n = topo.n_atoms
+    v_arr = np.asarray(vector, dtype=np.float64)
+    orig_shape = v_arr.shape
+    V = v_arr.reshape(n, 3, 1)
+    hv = _evaluate_hvp_columns(
+        topo,
+        coords,
+        V,
+        include_solvation=include_solvation,
+        include_sasa=include_sasa,
+        solvent_dielectric=solvent_dielectric,
+        soft_r=soft_r,
+        diel=diel,
+    )
+    return hv[:, :, 0].reshape(orig_shape)
+
+
+def evaluate_analytical_hessian(
+    topo: Topology,
+    coords: np.ndarray,
+    *,
+    include_solvation: bool = False,
+    include_sasa: bool = False,
+    solvent_dielectric: float = 78.5,
+    soft_r: float = 0.0,
+    diel: float | None = None,
+) -> np.ndarray:
+    """Exact 3N x 3N Cartesian Hessian matrix d^2 E / (dX_a dX_b) assembled purely from nested .sel autodiff."""
+    n = topo.n_atoms
+    basis = np.eye(3 * n, dtype=np.float64).reshape(n, 3, 3 * n)
+    hv = _evaluate_hvp_columns(
+        topo,
+        coords,
+        basis,
+        include_solvation=include_solvation,
+        include_sasa=include_sasa,
+        solvent_dielectric=solvent_dielectric,
+        soft_r=soft_r,
+        diel=diel,
+    )
+    return hv.reshape(3 * n, 3 * n)
+
+
+def compute_sasa_3d(
+    topo: Topology,
+    coords: np.ndarray | None = None,
+    *,
+    probe_radius: float = SASA_PROBE_A,
+    n_sphere_points: int = 96,
+) -> dict[str, Any]:
+    """Deterministic Shrake-Rupley Fibonacci-sphere 3D solvent-accessible and polar surface area (3D-PSA)."""
+    n = topo.n_atoms
+    X = np.asarray(topo.coords if coords is None else coords, dtype=np.float64).reshape(n, 3)
+    radii = np.array([a.get("rvdw", ELEMENTS[a["element"]]["rvdw"]) + probe_radius for a in topo.atoms], dtype=np.float64)
+
+    # Golden-spiral unit sphere quadrature points anchored in a body-fixed SE(3)-covariant frame
+    idx = np.arange(n_sphere_points, dtype=np.float64) + 0.5
+    phi = math.pi * (1.0 + math.sqrt(5.0)) * idx
+    cos_th = 1.0 - 2.0 * idx / n_sphere_points
+    sin_th = np.sqrt(np.maximum(0.0, 1.0 - cos_th * cos_th))
+    local_pts = np.stack([sin_th * np.cos(phi), sin_th * np.sin(phi), cos_th], axis=1)
+
+    e1 = None
+    e2 = None
+    for k in range(1, n):
+        d = X[k] - X[0]
+        dn = float(np.linalg.norm(d))
+        if dn > 1e-8:
+            e1 = d / dn
+            break
+    if e1 is not None:
+        for k in range(1, n):
+            d = X[k] - X[0]
+            perp = d - float(np.dot(d, e1)) * e1
+            pn = float(np.linalg.norm(perp))
+            if pn > 1e-6:
+                e2 = perp / pn
+                break
+        if e2 is None:
+            # Collinear molecule: rotate local_pts z-axis onto e1 (azimuthal ring symmetry around e1)
+            ref = np.array([1.0, 0.0, 0.0]) if abs(float(e1[0])) < 0.9 else np.array([0.0, 1.0, 0.0])
+            e2 = ref - float(np.dot(ref, e1)) * e1
+            e2 /= float(np.linalg.norm(e2))
+        e3 = np.cross(e1, e2)
+        frame = np.stack([e2, e3, e1], axis=1)  # columns are body-fixed orthonormal axes; z aligns with e1
+        sphere_pts = local_pts @ frame.T
+    else:
+        sphere_pts = local_pts
+
+    adj_polar_h = set()
+    for b in topo.bonds:
+        ei = topo.atoms[b["i"]]["element"]
+        ej = topo.atoms[b["j"]]["element"]
+        if ei == "H" and ej in ("N", "O", "S", "P"):
+            adj_polar_h.add(b["i"])
+        elif ej == "H" and ei in ("N", "O", "S", "P"):
+            adj_polar_h.add(b["j"])
+
+    per_atom = np.zeros(n, dtype=np.float64)
+    polar_sasa = 0.0
+    apolar_sasa = 0.0
+    for i in range(n):
+        ri = radii[i]
+        pts = X[i][None, :] + ri * sphere_pts
+        exposed = np.ones(n_sphere_points, dtype=bool)
+        for k in range(n):
+            if k == i:
+                continue
+            rk = radii[k]
+            if float(np.linalg.norm(X[i] - X[k])) >= ri + rk:
+                continue
+            d2 = np.sum((pts - X[k][None, :]) ** 2, axis=1)
+            exposed &= d2 >= (rk * rk - 1e-12)
+            if not np.any(exposed):
+                break
+        area = (4.0 * math.pi * ri * ri) * (float(np.sum(exposed)) / n_sphere_points)
+        per_atom[i] = area
+        el = topo.atoms[i]["element"]
+        if el in ("N", "O", "S", "P") or i in adj_polar_h:
+            polar_sasa += area
+        else:
+            apolar_sasa += area
+
+    return {
+        "total_sasa_a2": float(np.sum(per_atom)),
+        "polar_sasa_a2": float(polar_sasa),
+        "apolar_sasa_a2": float(apolar_sasa),
+        "per_atom_sasa_a2": per_atom,
+    }
+
+
+def evaluate_dielectric_transfer(
+    topo: Topology,
+    coords: np.ndarray | None = None,
+    *,
+    eps_water: float = 78.5,
+    eps_membrane: float = 4.0,
+) -> dict[str, Any]:
+    """Compute water (eps=78.5, GBSA) -> low-dielectric membrane (eps=4.0, GB) transfer dG and 3D-PSA."""
+    X = np.asarray(topo.coords if coords is None else coords, dtype=np.float64).reshape(topo.n_atoms, 3)
+    ev_water = evaluate_energy_forces(topo, X, include_solvation=True, include_sasa=True, solvent_dielectric=eps_water)
+    ev_memb = evaluate_energy_forces(topo, X, include_solvation=True, include_sasa=False, solvent_dielectric=eps_membrane)
+    sasa = compute_sasa_3d(topo, X)
+    return {
+        "g_solv_water_kcal_mol": ev_water["solvation"],
+        "g_solv_membrane_kcal_mol": ev_memb["solvation"],
+        "dg_water_to_membrane_kcal_mol": float(ev_memb["solvation"] - ev_water["solvation"]),
+        "polar_sasa_a2": sasa["polar_sasa_a2"],
+        "apolar_sasa_a2": sasa["apolar_sasa_a2"],
+        "total_sasa_a2": sasa["total_sasa_a2"],
     }

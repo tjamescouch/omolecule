@@ -4,12 +4,13 @@
 
 Writes:
   1. viewer/potentials.sel.mjs  — standalone ES module with CSE-optimized float64
-     energy & exact symbolic gradient bundles for every molecular mechanics kernel.
+     energy, exact symbolic gradient, soft-core alchemical dU/dlambda, and nested
+     second-order directional Hessian-vector product (H * v) bundles.
   2. viewer/potentials.wgsl.mjs — standalone WebGPU WGSL f32 kernel library for
      4,096-trial parallel conformer & ligand-pocket relaxation.
   3. src/_potentials_gen.py     — Python float64 kernel module generated from the
      exact same sel2metal SSA IR so src/omolecule.py and viewer/molecule.mjs share
-     zero hand-authored derivative equations.
+     zero hand-authored first- or second-order derivative equations.
 """
 from __future__ import annotations
 
@@ -28,6 +29,29 @@ import numpy as np
 
 HERE = pathlib.Path(__file__).resolve().parent.parent
 
+_ANGLE_PARAMS = [
+    "ix", "iy", "iz", "jx", "jy", "jz", "kx", "ky", "kz",
+    "ka", "th0_deg", "cb", "is_lin", "kba_ij", "kba_kj", "r0_ij", "r0_kj", "sb_scale",
+]
+_UFF_ANGLE_PARAMS = [
+    "ix", "iy", "iz", "jx", "jy", "jz", "kx", "ky", "kz",
+    "ka", "c0", "c1", "c2", "c3", "c4",
+]
+_TORSION_PARAMS = [
+    "ix", "iy", "iz", "jx", "jy", "jz", "kx", "ky", "kz", "lx", "ly", "lz",
+    "v1", "v2", "v3", "v6",
+]
+_OOP_PARAMS = [
+    "ix", "iy", "iz", "jx", "jy", "jz", "kx", "ky", "kz", "lx", "ly", "lz",
+    "koop_scaled",
+]
+_TRILINEAR_PARAMS = [
+    "x", "y", "z", "x0", "y0", "z0", "inv_h",
+    "c000", "c100", "c010", "c110", "c001", "c101", "c011", "c111",
+]
+_V3_9 = ["vix", "viy", "viz", "vjx", "vjy", "vjz", "vkx", "vky", "vkz"]
+_V4_12 = [*_V3_9, "vlx", "vly", "vlz"]
+
 KERNEL_BUNDLES: list[tuple[str, list[str], list[str]]] = [
     (
         "bond_eg",
@@ -36,10 +60,7 @@ KERNEL_BUNDLES: list[tuple[str, list[str], list[str]]] = [
     ),
     (
         "angle_eg",
-        [
-            "ix", "iy", "iz", "jx", "jy", "jz", "kx", "ky", "kz",
-            "ka", "th0_deg", "cb", "is_lin", "kba_ij", "kba_kj", "r0_ij", "r0_kj", "sb_scale",
-        ],
+        _ANGLE_PARAMS,
         [
             "angle_e",
             "angle_gix", "angle_giy", "angle_giz",
@@ -49,10 +70,7 @@ KERNEL_BUNDLES: list[tuple[str, list[str], list[str]]] = [
     ),
     (
         "uff_angle_eg",
-        [
-            "ix", "iy", "iz", "jx", "jy", "jz", "kx", "ky", "kz",
-            "ka", "c0", "c1", "c2", "c3", "c4",
-        ],
+        _UFF_ANGLE_PARAMS,
         [
             "uff_angle_e",
             "uff_angle_gix", "uff_angle_giy", "uff_angle_giz",
@@ -62,10 +80,7 @@ KERNEL_BUNDLES: list[tuple[str, list[str], list[str]]] = [
     ),
     (
         "torsion_eg",
-        [
-            "ix", "iy", "iz", "jx", "jy", "jz", "kx", "ky", "kz", "lx", "ly", "lz",
-            "v1", "v2", "v3", "v6",
-        ],
+        _TORSION_PARAMS,
         [
             "torsion_e",
             "torsion_gix", "torsion_giy", "torsion_giz",
@@ -76,10 +91,7 @@ KERNEL_BUNDLES: list[tuple[str, list[str], list[str]]] = [
     ),
     (
         "oop_eg",
-        [
-            "ix", "iy", "iz", "jx", "jy", "jz", "kx", "ky", "kz", "lx", "ly", "lz",
-            "koop_scaled",
-        ],
+        _OOP_PARAMS,
         [
             "oop_e",
             "oop_gix", "oop_giy", "oop_giz",
@@ -105,18 +117,100 @@ KERNEL_BUNDLES: list[tuple[str, list[str], list[str]]] = [
     ),
     (
         "trilinear_eg",
-        [
-            "x", "y", "z", "x0", "y0", "z0", "inv_h",
-            "c000", "c100", "c010", "c110", "c001", "c101", "c011", "c111",
-        ],
+        _TRILINEAR_PARAMS,
         ["trilinear_e", "trilinear_gx", "trilinear_gy", "trilinear_gz"],
+    ),
+    (
+        "sasa_pair_eg",
+        ["ix", "iy", "iz", "kx", "ky", "kz", "w_burial", "inv_sigma2"],
+        ["sasa_pair_e", "sasa_pair_gix", "sasa_pair_giy", "sasa_pair_giz"],
+    ),
+    (
+        "alchem_vdw_eg",
+        ["ix", "iy", "iz", "kx", "ky", "kz", "r_star", "eps", "mode", "lam", "alpha_sc"],
+        ["alchem_vdw_e", "alchem_vdw_gix", "alchem_vdw_giy", "alchem_vdw_giz", "alchem_vdw_dl"],
+    ),
+    (
+        "alchem_ele_eg",
+        ["ix", "iy", "iz", "kx", "ky", "kz", "q_prod", "scale_14", "diel", "delta", "lam", "beta_sc"],
+        ["alchem_ele_e", "alchem_ele_gix", "alchem_ele_giy", "alchem_ele_giz", "alchem_ele_dl"],
+    ),
+    (
+        "bond_hvp",
+        ["ix", "iy", "iz", "jx", "jy", "jz", "kb", "r0", "cs", "dvx", "dvy", "dvz"],
+        ["bond_hvp_ix", "bond_hvp_iy", "bond_hvp_iz"],
+    ),
+    (
+        "angle_hvp",
+        [*_ANGLE_PARAMS, *_V3_9],
+        [
+            "angle_hvp_ix", "angle_hvp_iy", "angle_hvp_iz",
+            "angle_hvp_jx", "angle_hvp_jy", "angle_hvp_jz",
+            "angle_hvp_kx", "angle_hvp_ky", "angle_hvp_kz",
+        ],
+    ),
+    (
+        "uff_angle_hvp",
+        [*_UFF_ANGLE_PARAMS, *_V3_9],
+        [
+            "uff_angle_hvp_ix", "uff_angle_hvp_iy", "uff_angle_hvp_iz",
+            "uff_angle_hvp_jx", "uff_angle_hvp_jy", "uff_angle_hvp_jz",
+            "uff_angle_hvp_kx", "uff_angle_hvp_ky", "uff_angle_hvp_kz",
+        ],
+    ),
+    (
+        "torsion_hvp",
+        [*_TORSION_PARAMS, *_V4_12],
+        [
+            "torsion_hvp_ix", "torsion_hvp_iy", "torsion_hvp_iz",
+            "torsion_hvp_jx", "torsion_hvp_jy", "torsion_hvp_jz",
+            "torsion_hvp_kx", "torsion_hvp_ky", "torsion_hvp_kz",
+            "torsion_hvp_lx", "torsion_hvp_ly", "torsion_hvp_lz",
+        ],
+    ),
+    (
+        "oop_hvp",
+        [*_OOP_PARAMS, *_V4_12],
+        [
+            "oop_hvp_ix", "oop_hvp_iy", "oop_hvp_iz",
+            "oop_hvp_jx", "oop_hvp_jy", "oop_hvp_jz",
+            "oop_hvp_kx", "oop_hvp_ky", "oop_hvp_kz",
+            "oop_hvp_lx", "oop_hvp_ly", "oop_hvp_lz",
+        ],
+    ),
+    (
+        "vdw_hvp",
+        ["ix", "iy", "iz", "kx", "ky", "kz", "r_star", "eps", "mode", "soft_r", "dvx", "dvy", "dvz"],
+        ["vdw_hvp_ix", "vdw_hvp_iy", "vdw_hvp_iz"],
+    ),
+    (
+        "ele_hvp",
+        ["ix", "iy", "iz", "kx", "ky", "kz", "q_prod", "scale_14", "diel", "delta", "soft_r", "dvx", "dvy", "dvz"],
+        ["ele_hvp_ix", "ele_hvp_iy", "ele_hvp_iz"],
+    ),
+    (
+        "gb_pair_hvp",
+        ["ix", "iy", "iz", "kx", "ky", "kz", "q_prod", "ri_born", "rk_born", "gb_prefac", "dvx", "dvy", "dvz"],
+        ["gb_pair_hvp_ix", "gb_pair_hvp_iy", "gb_pair_hvp_iz"],
+    ),
+    (
+        "sasa_pair_hvp",
+        ["ix", "iy", "iz", "kx", "ky", "kz", "w_burial", "inv_sigma2", "dvx", "dvy", "dvz"],
+        ["sasa_pair_hvp_ix", "sasa_pair_hvp_iy", "sasa_pair_hvp_iz"],
+    ),
+    (
+        "trilinear_hvp",
+        [*_TRILINEAR_PARAMS, "vx", "vy", "vz"],
+        ["trilinear_hvp_x", "trilinear_hvp_y", "trilinear_hvp_z"],
     ),
 ]
 
 
 def find_sel2metal() -> str:
     env = os.environ.get("SEL2METAL")
-    if env:
+    if env is not None:
+        if not env:
+            raise RuntimeError("SEL2METAL disabled explicitly via empty env.")
         return env
     which = shutil.which("sel2metal")
     if which:
@@ -238,6 +332,14 @@ def _sel_sha256() -> str:
     return hashlib.sha256((HERE / "sel" / "potentials.sel").read_bytes()).hexdigest()
 
 
+def _sample_probe_vec(rng: np.random.Generator, params: list[str], lo: float = 0.35, hi: float = 2.25) -> np.ndarray:
+    vec = rng.uniform(lo, hi, size=len(params)).astype(np.float64)
+    for idx, pname in enumerate(params):
+        if pname == "lam":
+            vec[idx] = float(rng.uniform(0.15, 0.85))
+    return vec
+
+
 def _parse_py_ssa(py_text: str) -> dict[str, tuple[list[str], list[tuple[str, str]], list[str]]]:
     funcs: dict[str, tuple[list[str], list[tuple[str, str]], list[str]]] = {}
     cur_name = ""
@@ -331,7 +433,7 @@ def render_all() -> tuple[str, str, str]:
         rng = np.random.default_rng(2026)
         for bname, params, members in KERNEL_BUNDLES:
             args_sel = ", ".join(f"p_in[{i}]" for i in range(len(params)))
-            probe_vec = rng.uniform(0.3, 1.8, size=len(params)).astype(np.float64)
+            probe_vec = _sample_probe_vec(rng, params, 0.3, 1.8)
             np.savez(tmp_p / "in.npz", p_in=probe_vec)
             insns: list[tuple[str, str, list[str]]] = []
             outs: list[str] = []
@@ -373,7 +475,7 @@ def render_all() -> tuple[str, str, str]:
                 py_lines.append(f"    {dst} = {expr}")
             py_lines.append(f"    return ({', '.join(outs)},)")
             py_blocks += ["\n".join(py_lines), ""]
-            print(f"  lowered {bname:16s} ({len(members):2d} outputs, {len(insns):3d} CSE SSA ops)")
+            print(f"  lowered {bname:16s} ({len(members):2d} outputs, {len(insns):4d} CSE SSA ops)")
 
     return "\n".join(js_blocks), "\n".join([*wgsl_blocks, "`;", ""]), "\n".join(py_blocks)
 
@@ -417,8 +519,8 @@ def check_all() -> None:
             raise SystemExit("Drift detected between sel/potentials.sel and committed lowered artifacts!")
     else:
         # 2. Portable CI check (per owl/constraints.md: runs without building sel2metal first):
-        #    Verify exact SSA structural isomorphism across JS, WGSL, and Python for all 9 KERNEL_BUNDLES,
-        #    and verify Node float64 JS vs Python float64 numerical parity to 0 ULP (< 1e-15)!
+        #    Verify exact SSA structural isomorphism across JS, WGSL, and Python for all KERNEL_BUNDLES,
+        #    and verify Node float64 JS vs Python float64 numerical parity to 0 ULP (< 1e-13)!
         py_funcs = _parse_py_ssa(cur_py)
         exp_js_blocks = [
             "// Generated from sel/potentials.sel by src/live.py via `sel2metal ir` (C++20 symbolic autodiff).",
@@ -457,7 +559,7 @@ def check_all() -> None:
     probes = {}
     py_vals = {}
     for bname, params, _ in KERNEL_BUNDLES:
-        vec = rng.uniform(0.35, 2.25, size=len(params)).tolist()
+        vec = _sample_probe_vec(rng, params, 0.35, 2.25).tolist()
         probes[bname] = vec
         py_vals[bname] = [float(v) for v in getattr(P, bname)(*vec)]
 
@@ -476,11 +578,13 @@ def check_all() -> None:
         for bname in py_vals:
             pa = np.array(py_vals[bname], dtype=np.float64)
             ja = np.array(js_vals[bname], dtype=np.float64)
+            if not np.all(np.isfinite(pa)) or not np.all(np.isfinite(ja)):
+                raise SystemExit(f"Non-finite probe evaluation on {bname}: py={pa}, js={ja}")
             rel = np.max(np.abs(pa - ja) / np.maximum(1.0, np.abs(pa)))
             max_rel_drift = max(max_rel_drift, float(rel))
         if max_rel_drift > 1e-13:
             raise SystemExit(f"JS/Python kernel relative evaluation drift {max_rel_drift:.3e} exceeds 1e-13")
-    print(f"OK: 0 drift across sel/potentials.sel ({sha[:12]}) and all 9 JS / WGSL / Python kernel bundles.")
+    print(f"OK: 0 drift across sel/potentials.sel ({sha[:12]}) and all {len(KERNEL_BUNDLES)} JS / WGSL / Python kernel bundles.")
 
 
 def main(argv: list[str] | None = None) -> None:
