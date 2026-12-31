@@ -112,7 +112,7 @@ export class MolecularViewport3D {
     if (this.pocket && this.showPocket) {
       maxR = Math.max(maxR, 7.2);
     }
-    const rect = this.canvas.parentElement?.getBoundingClientRect() || {width: 540, height: 320};
+    const rect = this.canvas.getBoundingClientRect() || {width: 540, height: 320};
     const minSide = Math.max(160, Math.min(rect.width, rect.height));
     this.zoom = (minSide * 0.42) / maxR;
   }
@@ -337,7 +337,7 @@ export class MolecularViewport3D {
   }
 
   draw() {
-    const rect = this.canvas.parentElement?.getBoundingClientRect();
+    const rect = this.canvas.getBoundingClientRect();
     if (!rect) return;
     const dpr = window.devicePixelRatio || 1;
     const w = Math.max(20, Math.round(rect.width * dpr));
