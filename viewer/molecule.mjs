@@ -471,7 +471,7 @@ export function scanTorsion1D(topo, baseCoords, rotBondOrQuartet, nPoints = 36, 
   const energies = [];
   const frames = [];
 
-  for (let p = 0; p <= nPoints; p++) {
+  for (let p = 0; p < nPoints; p++) {
     const targetDeg = -180.0 + (360.0 * p) / nPoints;
     const curDeg = measureDihedralDeg(work, a, j, k, d);
     rotateDihedralInPlace(work, j, k, rot.movingAtoms, targetDeg - curDeg);
@@ -904,7 +904,8 @@ export function deduplicateAndRankEnsemble(topo, rawTrials, {
     }
   }
 
-  // Boltzmann populations at 298.15 K: w_i = g_i * exp(-dE_i / (k_B * T))
+  // Boltzmann populations at 298.15 K over unique conformers: w_i = exp(-dE_i / (k_B * T)).
+  // Search-hit multiplicity is recorded for diagnostics and is not a thermodynamic degeneracy.
   const eMin = unique[0]?.energy ?? 0.0;
   const kBT = KB_KCAL * temperatureK;
   let zPart = 0.0;

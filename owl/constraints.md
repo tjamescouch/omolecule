@@ -23,6 +23,6 @@
 
 ## layout & style
 
-- keep repository root minimal (`LICENSE`, `README.md`, `pyproject.toml`, `requirements.txt`, `sel/`, `src/`, `viewer/`, `docs/`, `examples/`, `tests/`, `owl/`)
+- keep repository root minimal (`LICENSE`, `README.md`, `pyproject.toml`, `requirements.txt`, `sel/`, `src/`, `viewer/`, `tests/`, `owl/`)
 - maintain the monochrome `o`-series bench-instrument aesthetic (`#0a0a0a` ground, high-contrast structural typography, phosphor trace plots, and full keyboard and aria accessibility on the 2d chemical graph)
 - license all original code, `.sel` potentials, and documentation under mit (`LICENSE`)
