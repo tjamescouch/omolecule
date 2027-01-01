@@ -751,8 +751,8 @@ function parseSingleMolBlock(block, opts = {}) {
   // Perceive 6-membered aromatic rings if Kekulé 1-2-1-2-1-2
   perceiveKekuleAromaticity(atoms, bonds);
 
-  // If 2D MOL (all Z ~ 0), derive wedge chirality if present and embed 3D; otherwise keep input 3D coords!
-  const has3D = maxAbsZ > 1e-3;
+  // Keep a 3D MOL frame even when every atom lies in the z = 0 plane (benzene, formamide).
+  const has3D = molBlockHas3DCoords(lines, maxAbsZ);
   if (!has3D) {
     perceive2DWedgeChirality(atoms, bonds, coords3d);
   }
@@ -827,13 +827,14 @@ function parseMolV3000(title, lines, opts = {}) {
   }
   const coords3d = new Float64Array(coordsList);
   perceiveKekuleAromaticity(atoms, bonds);
+  const has3D = molBlockHas3DCoords(lines, maxAbsZ);
   return buildTopology({
     name: opts.name || title,
     sourceFormat: 'SDF_V3000',
     atoms,
     bonds,
-    coords3d: maxAbsZ > 1e-3 ? coords3d : null,
-    coords2dHint: maxAbsZ <= 1e-3 ? coords3d : null,
+    coords3d: has3D ? coords3d : null,
+    coords2dHint: has3D ? null : coords3d,
     seed: opts.seed ?? 2026,
   });
 }
@@ -1115,19 +1116,39 @@ function findSmallRings(nAtoms, bonds) {
   return [...ringMap.values()].sort((a, b) => a.length - b.length);
 }
 
+function molBlockHas3DCoords(lines, maxAbsZ) {
+  const header = lines[1] || '';
+  const tokens = header.trim().split(/\s+/);
+  if (tokens.includes('3D') || header.trimEnd().endsWith(' 3D')) return true;
+  if (tokens.includes('2D') || header.trimEnd().endsWith(' 2D')) return false;
+  return maxAbsZ > 1e-3;
+}
+
 function perceiveKekuleAromaticity(atoms, bonds) {
   const rings = findSmallRings(atoms.length, bonds);
   for (const ring of rings) {
     if (ring.length !== 6 && ring.length !== 5) continue;
     const rSet = new Set(ring);
     const rBonds = bonds.filter(b => rSet.has(b.i) && rSet.has(b.j));
+    if (rBonds.length !== ring.length) continue;
+    const already = rBonds.every(b => b.aromatic);
+    const dblCount = rBonds.filter(b => b.order === 2 || b.aromatic).length;
+    let ok = false;
     if (ring.length === 6) {
-      const dblCount = rBonds.filter(b => b.order === 2 || b.aromatic).length;
       const allSp2Elem = ring.every(u => ['C', 'N'].includes(atoms[u].element));
-      if (allSp2Elem && dblCount === 3) {
-        for (const u of ring) atoms[u].aromatic = true;
-        for (const b of rBonds) { b.aromatic = true; if (!b.kekuleOrder) b.kekuleOrder = b.order; b.order = 1.5; }
-      }
+      ok = allSp2Elem && (already || dblCount === 3);
+    } else {
+      const elems = ring.map(u => atoms[u].element);
+      const hetero = elems.some(e => e === 'N' || e === 'O' || e === 'S');
+      const allowed = elems.every(e => ['C', 'N', 'O', 'S'].includes(e));
+      ok = allowed && hetero && (already || dblCount === 2);
+    }
+    if (!ok) continue;
+    for (const u of ring) atoms[u].aromatic = true;
+    for (const b of rBonds) {
+      b.aromatic = true;
+      if (!b.kekuleOrder) b.kekuleOrder = b.order;
+      b.order = 1.5;
     }
   }
 }
@@ -1319,10 +1340,10 @@ export function buildTopology({name, sourceFormat, smiles = null, atoms, bonds, 
         const rij = bondR0Map.get(i < j ? `${i},${j}` : `${j},${i}`);
         const rjk = bondR0Map.get(j < k ? `${j},${k}` : `${k},${j}`);
         const rik2 = rij * rij + rjk * rjk - 2.0 * rij * rjk * cosT0;
-        const rik = Math.sqrt(Math.max(0.25, rik2));
+        const rik = Math.sqrt(Math.max(1e-6, rik2));
         const beta = 664.12 / (rij * rjk);
         const kaFull = (beta * pi.Z1 * pk.Z1 / Math.pow(rik, 5)) * (rij * rjk * (3.0 * rij * rjk * (1.0 - cosT0 * cosT0) - rik2 * cosT0));
-        const ka = Math.max(15.0, Math.abs(kaFull));
+        const ka = Math.abs(kaFull);
 
         let c0 = 0, c1 = 0, c2 = 0, c3 = 0, c4 = 0, kaEff = ka;
         if (Math.abs(th0Deg - 180.0) < 1e-2) {
@@ -1409,23 +1430,25 @@ export function buildTopology({name, sourceFormat, smiles = null, atoms, bonds, 
   }
 
   // 6. Out-of-Plane Improper Inversion Table (oop_eg):
-  //    Planar sp2 / aromatic trigonal centers (C_2, C_R, N_2, N_R, B_2) keep substituents coplanar.
-  //    Average over all 3 cyclic permutations around center j so it is 100% atom-permutation invariant!
+  //    Degree-3 sp2/aromatic C, N, O centers. E = 0.5 * k_inv * chi_rad^2, split across 3 permutations.
+  //    Matches src/omolecule.py: carbonyl carbon k = 50 kcal/mol, otherwise 6 kcal/mol.
   const improperParams = [];
   for (let j = 0; j < n; j++) {
     if (adj[j].length !== 3) continue;
-    const tj = atomTypes[j];
-    if (!['C_2', 'C_R', 'N_2', 'N_R', 'B_2'].includes(tj)) continue;
-    const kBase = tj.startsWith('C') ? 0.014 : (tj === 'N_R' ? 0.010 : 0.006); // kcal/(mol * deg^2), divided by 3 permutations
-    const [a0, a1, a2] = adj[j].map(x => x.to);
+    if (!['sp2', 'aromatic'].includes(hybridizations[j])) continue;
+    if (!['C', 'N', 'O'].includes(atoms[j].element)) continue;
+    const nbrs = adj[j].map(x => x.to);
+    const hasO2 = nbrs.some(nb => atomTypes[nb] === 'O_2');
+    const kInv = ((atoms[j].element === 'C' && hasO2) ? 50.0 : 6.0) / 3.0;
+    const koop = kInv * DEG2RAD * DEG2RAD;
     improperParams.push(
-      {i: a0, j, k: a1, l: a2, koop: kBase / 3},
-      {i: a1, j, k: a2, l: a0, koop: kBase / 3},
-      {i: a2, j, k: a0, l: a1, koop: kBase / 3},
+      {i: nbrs[0], j, k: nbrs[1], l: nbrs[2], koop},
+      {i: nbrs[0], j, k: nbrs[2], l: nbrs[1], koop},
+      {i: nbrs[1], j, k: nbrs[2], l: nbrs[0], koop},
     );
   }
 
-  // 7. Nonbonded Pairwise Table (1-2 and 1-3 excluded; 1-4 scaled and >=1-5 full):
+  // 7. Nonbonded Pairwise Table (1-2 and 1-3 excluded; UFF keeps full 1-4 interactions):
   //    UFF geometric combining rules: r_star = sqrt(x1_i * x1_k), eps = sqrt(D1_i * D1_k)
   const topoDist = computeTopologicalDistances(n, adj);
   const nonbondedPairs = [];
@@ -1443,10 +1466,10 @@ export function buildTopology({name, sourceFormat, smiles = null, atoms, bonds, 
         i,
         k,
         rStar: Math.sqrt(pi.x1 * pk.x1),
-        eps: Math.sqrt(pi.D1 * pk.D1) * (is14 ? 0.5 : 1.0),
+        eps: Math.sqrt(pi.D1 * pk.D1),
         vdwMode: 1.0, // > 0.5 => Lennard-Jones 12-6
         qProd: charges[i] * charges[k],
-        scale14: is14 ? 0.75 : 1.0,
+        scale14: 1.0,
         diel: 1.0,
         delta: 0.05,
         is14,

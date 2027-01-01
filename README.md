@@ -21,7 +21,7 @@ This repository is specified first in [OWL](https://github.com/tjamescouch/owl):
 
 - [`owl/product.md`](owl/product.md) — system overview, components, and behaviors
 - [`owl/components/potential-energy.md`](owl/components/potential-energy.md) — symbolic covalent, torsional, nonbonded, and solvation potentials
-- [`owl/components/structure-codec.md`](owl/components/structure-codec.md) — `SMILES` / `SDF` / `XYZ` / `PDB` graph parser, `MMFF94` / `UFF` typer, and 3D embedder
+- [`owl/components/structure-codec.md`](owl/components/structure-codec.md) — `SMILES` / `SDF` / `XYZ` / `PDB` graph parser, standalone `UFF` typer, pre-typed `MMFF94` topology loader, and 3D embedder
 - [`owl/components/relaxation-and-dynamics.md`](owl/components/relaxation-and-dynamics.md) — L-BFGS minimization, 4,096-trial WebGPU conformer ensembles, torsion scans, and BAOAB Langevin dynamics
 - [`owl/components/pocket-scoring.md`](owl/components/pocket-scoring.md) — `0.25 Å` trilinear receptor grids, pose relaxation, and per-residue strain + interaction attribution
 - [`owl/components/molecular-workbench.md`](owl/components/molecular-workbench.md) — 3D viewport, accessible ARIA DOM 2D chemical graph, point-to-probe telemetry, and phosphor energy/torsion scope

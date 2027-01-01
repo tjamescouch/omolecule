@@ -84,6 +84,11 @@ UFF_TYPES: dict[str, dict[str, Any]] = {
     "Cl":    {"r1": 1.044, "theta0": 180.0,  "x1": 3.947, "D1": 0.227, "Z1": 2.348, "V": 0.0,   "U": 0.0,  "chi": 8.564, "hyb": "sp3"},
     "Br":    {"r1": 1.218, "theta0": 180.0,  "x1": 4.189, "D1": 0.251, "Z1": 2.519, "V": 0.0,   "U": 0.0,  "chi": 7.790, "hyb": "sp3"},
     "I_":    {"r1": 1.382, "theta0": 180.0,  "x1": 4.500, "D1": 0.339, "Z1": 2.650, "V": 0.0,   "U": 0.0,  "chi": 6.822, "hyb": "sp3"},
+    "Na":    {"r1": 1.539, "theta0": 180.0,  "x1": 2.983, "D1": 0.030, "Z1": 1.081, "V": 0.0,   "U": 0.0,  "chi": 2.843, "hyb": "s"},
+    "K_":    {"r1": 1.953, "theta0": 180.0,  "x1": 3.812, "D1": 0.035, "Z1": 1.165, "V": 0.0,   "U": 0.0,  "chi": 2.421, "hyb": "s"},
+    "Mg3_2": {"r1": 1.421, "theta0": 109.47, "x1": 3.021, "D1": 0.111, "Z1": 1.787, "V": 0.0,   "U": 0.0,  "chi": 3.951, "hyb": "sp3"},
+    "Ca6_2": {"r1": 1.761, "theta0": 90.0,   "x1": 3.399, "D1": 0.238, "Z1": 2.141, "V": 0.0,   "U": 0.0,  "chi": 3.231, "hyb": "sp3"},
+    "Zn3_2": {"r1": 1.193, "theta0": 109.47, "x1": 2.763, "D1": 0.124, "Z1": 1.308, "V": 0.0,   "U": 0.0,  "chi": 5.106, "hyb": "sp3"},
 }
 
 
@@ -420,8 +425,9 @@ def _find_small_rings(n: int, bonds: list[dict[str, Any]]) -> list[list[int]]:
             for nxt in adj[cur]:
                 if cur == u and nxt == v:
                     continue
-                if nxt == v and len(path) >= 3:
-                    cyc = path[:]
+                if nxt == v and len(path) >= 2:
+                    # path starts at u and stops before v; close the cycle with v.
+                    cyc = path[:] + [v]
                     key = tuple(sorted(cyc))
                     if key not in rings_map:
                         rings_map[key] = cyc
@@ -429,6 +435,52 @@ def _find_small_rings(n: int, bonds: list[dict[str, Any]]) -> list[list[int]]:
                 if nxt not in path and len(path) < 7:
                     q.append((nxt, path + [nxt]))
     return list(rings_map.values())
+
+
+def _molblock_coords_are_2d(header_line: str, coords: np.ndarray) -> bool:
+    """Treat a MOL block as 2D only when the dimension flag or a flat sketch says so.
+
+    A 3D flag keeps planar geometries (benzene, formamide) in the supplied frame.
+    """
+    tokens = header_line.replace(",", " ").split()
+    if "3D" in tokens or header_line.rstrip().endswith(" 3D"):
+        return False
+    if "2D" in tokens or header_line.rstrip().endswith(" 2D"):
+        return True
+    if coords.shape[0] <= 3:
+        return False
+    return float(np.ptp(coords[:, 2])) < 1e-4
+
+
+def _perceive_kekule_aromaticity(raw_atoms: list[dict[str, Any]], raw_bonds: list[dict[str, Any]]) -> None:
+    """Mark 5- and 6-membered Kekule aromatic rings that MOL writers emit as alternating single/double bonds."""
+    n = len(raw_atoms)
+    rings = _find_small_rings(n, raw_bonds)
+    for ring in rings:
+        if len(ring) not in (5, 6):
+            continue
+        rset = set(ring)
+        rbonds = [b for b in raw_bonds if b["i"] in rset and b["j"] in rset]
+        if len(rbonds) != len(ring):
+            continue
+        elems = [raw_atoms[i]["element"] for i in ring]
+        already = all(bool(b.get("aromatic")) for b in rbonds)
+        dbl = sum(1 for b in rbonds if b.get("aromatic") or float(b.get("order", 1.0)) >= 1.9)
+        if len(ring) == 6:
+            ok = all(e in ("C", "N") for e in elems) and (already or dbl == 3)
+        else:
+            ok = (
+                all(e in ("C", "N", "O", "S") for e in elems)
+                and any(e in ("N", "O", "S") for e in elems)
+                and (already or dbl == 2)
+            )
+        if not ok:
+            continue
+        for i in ring:
+            raw_atoms[i]["aromatic"] = True
+        for b in rbonds:
+            b["aromatic"] = True
+            b["order"] = 1.5
 
 
 def _compute_gasteiger_charges(atoms: list[dict[str, Any]], bonds: list[dict[str, Any]], hybs: list[str]) -> np.ndarray:
@@ -591,7 +643,7 @@ def build_uff_topology(
             else:
                 # Amide / aniline resonance check
                 conj = any(raw_atoms[nb]["element"] in ("C", "S", "P") and (has_arom[nb] or max_order[nb] >= 1.9) for nb, _, _ in adj[i])
-                hyb, ut = ("sp2", "N_R") if (conj and deg <= 3 and fc == 0) else ("sp3", "N_3")
+                hyb, ut = ("sp2", "N_2") if (conj and deg <= 3 and fc <= 0) else ("sp3", "N_3")
         elif el == "O":
             if has_arom[i]:
                 hyb, ut = "aromatic", "O_R"
@@ -653,14 +705,25 @@ def build_uff_topology(
         ti, tj = UFF_TYPES[uff_types[i]], UFF_TYPES[uff_types[j]]
         arom = bool(b.get("aromatic", False))
         order = float(b.get("order", 1.0))
-        bo = 1.41 if arom else order
+        # Rappe 1992: aromatic bond order 1.5; amide C-N resonance 1.41.
+        bo = 1.5 if arom else order
+        if not arom and abs(order - 1.0) < 1e-9:
+            ti_name, tj_name = uff_types[i], uff_types[j]
+            amide = (
+                (ti_name == "C_2" and tj_name == "N_2" and any(raw_atoms[nb]["element"] == "O" and bo_nb >= 1.9 for nb, bo_nb, _ in adj[i]))
+                or (tj_name == "C_2" and ti_name == "N_2" and any(raw_atoms[nb]["element"] == "O" and bo_nb >= 1.9 for nb, bo_nb, _ in adj[j]))
+            )
+            if amide:
+                bo = 1.41
+            elif uff_types[i] in ("C_R", "C_2") and uff_types[j] in ("C_R", "C_2") and uff_types[i] != uff_types[j]:
+                bo = 1.25
         r_bo = -0.1332 * (ti["r1"] + tj["r1"]) * math.log(max(0.25, bo))
         sq_i, sq_j = math.sqrt(ti["chi"]), math.sqrt(tj["chi"])
         r_en = ti["r1"] * tj["r1"] * ((sq_i - sq_j) ** 2) / (ti["chi"] * ti["r1"] + tj["chi"] * tj["r1"])
         r0 = ti["r1"] + tj["r1"] + r_bo - r_en
         kb = 664.12 * ti["Z1"] * tj["Z1"] / (r0 ** 3)
         bond_r0_map[(min(i, j), max(i, j))] = r0
-        bonds.append({"i": i, "j": j, "order": order, "aromatic": arom, "kb": kb, "r0": r0, "cs": 0.0})
+        bonds.append({"i": i, "j": j, "order": order, "aromatic": arom, "boEff": bo, "kb": kb, "r0": r0, "cs": 0.0})
 
     # UFF angles (Rappe 1992 eq 8-14; sorted canonically so permutation-invariant)
     angles = []
@@ -686,6 +749,9 @@ def build_uff_topology(
                 elif hybs[j] in ("sp2", "aromatic") and abs(th0_deg - 120.0) < 1e-2:
                     ka = ka / 9.0
                     c0, c1, c2, c3, c4 = 1.0, 0.0, 0.0, -1.0, 0.0
+                elif abs(th0_deg - 90.0) < 1e-2:
+                    ka = ka / 16.0
+                    c0, c1, c2, c3, c4 = 1.0, 0.0, 0.0, 0.0, -1.0
                 else:
                     s0, cs0 = math.sin(th0), math.cos(th0)
                     c2 = 1.0 / (4.0 * max(1e-4, s0 * s0))
@@ -707,7 +773,7 @@ def build_uff_topology(
             continue
         m_mult = float(len(quads))
         tj, tk = UFF_TYPES[uff_types[j]], UFF_TYPES[uff_types[k]]
-        bo = 1.41 if b["aromatic"] else b["order"]
+        bo = float(b.get("boEff", 1.5 if b["aromatic"] else b["order"]))
         for i, l in quads:
             v1 = v2 = v3 = v6 = 0.0
             if hj == "sp3" and hk == "sp3":
@@ -722,7 +788,8 @@ def build_uff_topology(
             else:
                 v6 = 1.0 / m_mult
             if abs(v1) + abs(v2) + abs(v3) + abs(v6) > 1e-9:
-                torsions.append({"i": i, "j": j, "k": k, "l": l, "v1": v1, "v2": max(0.0, v2), "v3": v3, "v6": v6})
+                # Group-16 UFF torsions use a negative v2 so 0.5*v2*(1-cos 2phi) prefers phi = 90 deg.
+                torsions.append({"i": i, "j": j, "k": k, "l": l, "v1": v1, "v2": v2, "v3": v3, "v6": v6})
 
     # UFF out-of-plane inversions on degree-3 sp2/aromatic C, N, O
     impropers = []
@@ -768,7 +835,7 @@ def build_uff_topology(
                 "eps": eps,
                 "vdwMode": 1.0,
                 "qProd": float(atoms[i]["charge"] * atoms[k]["charge"]),
-                "scale14": 0.75 if d_top == 3 else 1.0,
+                "scale14": 1.0,  # UFF evaluates full 1-4 nonbonded interactions
                 "diel": 1.0,
                 "delta": 0.05,
             })
@@ -1194,7 +1261,7 @@ def parse_sdf(sdf_text: str, *, seed: int = 42) -> Topology:
         sym = _norm_element(ln[31:34].strip(), idx)
         chg_code = int(ln[36:39].strip() or "0") if len(ln) >= 39 else 0
         coords[idx] = [x, y, z]
-        raw_atoms.append({"element": sym, "formalCharge": chg_code_map.get(chg_code, 0)})
+        raw_atoms.append({"element": sym, "formalCharge": chg_code_map.get(chg_code, 0), "aromatic": False})
 
     raw_bonds = []
     for b_idx in range(n_bonds):
@@ -1205,6 +1272,9 @@ def parse_sdf(sdf_text: str, *, seed: int = 42) -> Topology:
         if u < 0 or u >= n_atoms or v < 0 or v >= n_atoms:
             raise MoleculeRefusalError(f"Bond {b_idx} atom index out of range", atom_index=max(u, v), element="", rule="sdf_syntax")
         raw_bonds.append({"i": u, "j": v, "order": 1.0 if btype == 4 else float(btype), "aromatic": (btype == 4)})
+        if btype == 4:
+            raw_atoms[u]["aromatic"] = True
+            raw_atoms[v]["aromatic"] = True
 
     for ln in lines[4 + n_atoms + n_bonds:]:
         if ln.startswith("M  END") or ln.startswith("$$$$"):
@@ -1217,7 +1287,8 @@ def parse_sdf(sdf_text: str, *, seed: int = 42) -> Topology:
                 fc = int(parts[2 + 2 * k])
                 raw_atoms[aid]["formalCharge"] = fc
 
-    is_2d = float(np.ptp(coords[:, 2])) < 1e-4 and n_atoms > 3
+    _perceive_kekule_aromaticity(raw_atoms, raw_bonds)
+    is_2d = _molblock_coords_are_2d(lines[1] if len(lines) > 1 else "", coords)
     return build_uff_topology(raw_atoms, raw_bonds, None if is_2d else coords, name=title, seed=seed)
 
 
@@ -1251,15 +1322,20 @@ def _parse_sdf_v3000(lines: list[str], title: str, *, seed: int = 42) -> Topolog
                 if t.startswith("CHG="):
                     fc = int(t.split("=", 1)[1])
             id_to_idx[aid] = len(raw_atoms)
-            raw_atoms.append({"element": sym, "formalCharge": fc})
+            raw_atoms.append({"element": sym, "formalCharge": fc, "aromatic": False})
             coords_list.append([x, y, z])
         elif mode == "BOND" and ln.startswith("M  V30 "):
             toks = ln[7:].split()
             btype = int(toks[1])
             u, v = id_to_idx[int(toks[2])], id_to_idx[int(toks[3])]
             raw_bonds.append({"i": u, "j": v, "order": 1.0 if btype == 4 else float(btype), "aromatic": (btype == 4)})
+            if btype == 4:
+                raw_atoms[u]["aromatic"] = True
+                raw_atoms[v]["aromatic"] = True
     coords = np.array(coords_list, dtype=np.float64)
-    is_2d = len(coords) > 3 and float(np.ptp(coords[:, 2])) < 1e-4
+    _perceive_kekule_aromaticity(raw_atoms, raw_bonds)
+    header = lines[1] if len(lines) > 1 else ""
+    is_2d = _molblock_coords_are_2d(header, coords)
     return build_uff_topology(raw_atoms, raw_bonds, None if is_2d else coords, name=title, seed=seed)
 
 
